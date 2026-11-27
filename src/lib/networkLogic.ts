@@ -5,7 +5,10 @@ import type {
   DeviceOS,
   MediaKind,
   NetworkDevice,
+  NotificationPreferences,
+  PortConnection,
   RemoteSession,
+  SecurityEvent,
   SharedFile,
   SharedFolder,
 } from './types.ts';
@@ -209,3 +212,282 @@ export function sanitizeFileName(name: string): string {
   const base = name.replace(/[/\\?%*:|"<>]/g, '_').trim();
   return base || 'untitled_file';
 }
+
+export function parseProcNetHexAddress(
+  hexAddrPort: string,
+  isIpv6 = false,
+): { address: string; port: number } {
+  const [rawAddr = '', rawPort = '0'] = hexAddrPort.trim().split(':');
+  const port = Number.parseInt(rawPort, 16) || 0;
+
+  if (!isIpv6 && rawAddr.length === 8) {
+    // /proc/net/tcp stores IPv4 in little-endian 32-bit hex
+    const b3 = Number.parseInt(rawAddr.slice(0, 2), 16);
+    const b2 = Number.parseInt(rawAddr.slice(2, 4), 16);
+    const b1 = Number.parseInt(rawAddr.slice(4, 6), 16);
+    const b0 = Number.parseInt(rawAddr.slice(6, 8), 16);
+    if ([b0, b1, b2, b3].every((n) => !Number.isNaN(n))) {
+      return { address: `${b0}.${b1}.${b2}.${b3}`, port };
+    }
+  }
+
+  if (isIpv6 && rawAddr.length === 32) {
+    if (rawAddr === '00000000000000000000000000000000') {
+      return { address: '::', port };
+    }
+    if (rawAddr === '00000000000000000000000001000000') {
+      return { address: '::1', port };
+    }
+    if (rawAddr.startsWith('0000000000000000FFFF0000')) {
+      const v4 = rawAddr.slice(24);
+      const b3 = Number.parseInt(v4.slice(0, 2), 16);
+      const b2 = Number.parseInt(v4.slice(2, 4), 16);
+      const b1 = Number.parseInt(v4.slice(4, 6), 16);
+      const b0 = Number.parseInt(v4.slice(6, 8), 16);
+      return { address: `${b0}.${b1}.${b2}.${b3}`, port };
+    }
+    return { address: '::*', port };
+  }
+
+  return { address: '0.0.0.0', port };
+}
+
+export function mapProcNetTcpState(hexState: string): PortConnection['state'] {
+  switch (hexState.trim().toUpperCase()) {
+    case '01':
+      return 'ESTABLISHED';
+    case '03':
+      return 'SYN_RECV';
+    case '06':
+      return 'TIME_WAIT';
+    case '07':
+      return 'OPEN';
+    case '08':
+      return 'CLOSE_WAIT';
+    case '0A':
+      return 'LISTEN';
+    default:
+      return 'OTHER';
+  }
+}
+
+const KNOWN_PORT_LABELS: Record<number, string> = {
+  22: 'SSH',
+  53: 'DNS',
+  80: 'HTTP',
+  139: 'NetBIOS',
+  443: 'HTTPS / TLS',
+  445: 'SMB File Share',
+  1900: 'SSDP / UPnP',
+  3000: 'Connexis Hub',
+  3389: 'RDP Remote Desktop',
+  5353: 'mDNS / Bonjour',
+  5432: 'PostgreSQL',
+  8080: 'HTTP Proxy',
+};
+
+const RISKY_PORTS = new Set([23, 2323, 4444, 5555, 5900, 6667, 7547, 31337]);
+
+export function classifyPortRisk(
+  port: number,
+  state: PortConnection['state'],
+  localAddress: string,
+  remoteAddress: string,
+): { riskLevel: PortConnection['riskLevel']; serviceLabel: string; riskReason?: string } {
+  const serviceLabel = KNOWN_PORT_LABELS[port] ?? (port >= 49152 ? 'Ephemeral' : `Port ${port}`);
+
+  if (RISKY_PORTS.has(port)) {
+    return {
+      riskLevel: 'suspicious',
+      serviceLabel,
+      riskReason: `Flagged high-risk port ${port} (${state})`,
+    };
+  }
+  if (state === 'SYN_RECV') {
+    return {
+      riskLevel: 'suspicious',
+      serviceLabel,
+      riskReason: `Half-open SYN_RECV handshake from ${remoteAddress}`,
+    };
+  }
+  if (
+    state === 'LISTEN' &&
+    (localAddress === '0.0.0.0' || localAddress === '::') &&
+    (port === 22 || port === 445 || port === 3389)
+  ) {
+    return {
+      riskLevel: 'elevated',
+      serviceLabel,
+      riskReason: `Wildcard external listener on ${serviceLabel}`,
+    };
+  }
+  return { riskLevel: 'safe', serviceLabel };
+}
+
+export function shouldShowNotificationToast(
+  event: SecurityEvent,
+  prefs: NotificationPreferences,
+): boolean {
+  if (!prefs.enableLivePopups) return false;
+  if (prefs.minimumSeverity === 'critical_only' && event.severity !== 'critical') return false;
+  if (prefs.minimumSeverity === 'warning_critical' && event.severity === 'info') return false;
+
+  if (event.category === 'port_alert' && !prefs.categories.ports) return false;
+  if (event.category === 'wireless_alert' && !prefs.categories.wireless) return false;
+  if (
+    (event.category === 'intrusion' || event.category === 'auth' || event.category === 'policy') &&
+    !prefs.categories.intrusion
+  ) {
+    return false;
+  }
+  if (
+    (event.category === 'enrollment' ||
+      event.category === 'remote_access' ||
+      event.category === 'network_scan' ||
+      event.category === 'file_share') &&
+    !prefs.categories.enrollment
+  ) {
+    return false;
+  }
+  return true;
+}
+
+const GLOBAL_GEO_ORIGINS: Array<{ lat: number; lon: number; city: string; country: string; asn: string }> = [
+  { lat: 50.1109, lon: 8.6821, city: 'Frankfurt', country: 'DE', asn: 'AS24940 · Hetzner Online' },
+  { lat: 51.5074, lon: -0.1278, city: 'London', country: 'UK', asn: 'AS16509 · Cloud Edge UK' },
+  { lat: 35.6762, lon: 139.6503, city: 'Tokyo', country: 'JP', asn: 'AS45102 · Tokyo Transit' },
+  { lat: 1.3521, lon: 103.8198, city: 'Singapore', country: 'SG', asn: 'AS13335 · SG Edge Relay' },
+  { lat: 52.3676, lon: 4.9041, city: 'Amsterdam', country: 'NL', asn: 'AS60068 · NL Datacenter' },
+  { lat: 39.0438, lon: -77.4874, city: 'Ashburn', country: 'US', asn: 'AS14618 · US-East Backbone' },
+  { lat: -23.5505, lon: -46.6333, city: 'São Paulo', country: 'BR', asn: 'AS28573 · BR IXP' },
+  { lat: 52.2297, lon: 21.0122, city: 'Warsaw', country: 'PL', asn: 'AS5617 · Central-East IX' },
+  { lat: 37.5665, lon: 126.978, city: 'Seoul', country: 'KR', asn: 'AS4766 · KR Telecom' },
+  { lat: -33.8688, lon: 151.2093, city: 'Sydney', country: 'AU', asn: 'AS1221 · AU Edge Hub' },
+];
+
+export const HUB_DEFAULT_GEO: { lat: number; lon: number; city: string; country: string } = {
+  lat: 37.7749,
+  lon: -122.4194,
+  city: 'San Francisco',
+  country: 'US (Home Hub)',
+};
+
+export function resolveIpGeoLocation(ip: string): {
+  lat: number;
+  lon: number;
+  city: string;
+  country: string;
+  asn: string;
+  isLocal: boolean;
+} {
+  const clean = ip.replace('::ffff:', '').trim();
+  const isPrivate =
+    !clean ||
+    clean === '0.0.0.0' ||
+    clean === '127.0.0.1' ||
+    clean === '::' ||
+    clean === '::1' ||
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(clean);
+
+  if (isPrivate) {
+    return {
+      lat: HUB_DEFAULT_GEO.lat,
+      lon: HUB_DEFAULT_GEO.lon,
+      city: 'Local LAN',
+      country: 'HOME',
+      asn: 'RFC1918 · Connexis Mesh',
+      isLocal: true,
+    };
+  }
+
+  // Deterministic documentation test prefixes + hashed global distribution
+  if (clean.startsWith('198.51.100.')) {
+    return { ...GLOBAL_GEO_ORIGINS[0], isLocal: false };
+  }
+  if (clean.startsWith('192.0.2.')) {
+    return { ...GLOBAL_GEO_ORIGINS[7], isLocal: false };
+  }
+  if (clean.startsWith('203.0.113.')) {
+    return { ...GLOBAL_GEO_ORIGINS[2], isLocal: false };
+  }
+
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  const region = GLOBAL_GEO_ORIGINS[hash % GLOBAL_GEO_ORIGINS.length];
+  const jitterLat = ((hash % 9) - 4) * 0.45;
+  const jitterLon = (((hash >> 4) % 9) - 4) * 0.55;
+  return {
+    lat: Number((region.lat + jitterLat).toFixed(4)),
+    lon: Number((region.lon + jitterLon).toFixed(4)),
+    city: region.city,
+    country: region.country,
+    asn: region.asn,
+    isLocal: false,
+  };
+}
+
+export function classifyPortTrafficIntensity(input: {
+  txKbps: number;
+  rxKbps: number;
+  remoteAddress: string;
+  riskLevel: PortConnection['riskLevel'];
+  localPort: number;
+  state: PortConnection['state'];
+}): {
+  txKbps: number;
+  rxKbps: number;
+  bandwidthIntensity: number;
+  trafficAnomaly: PortConnection['trafficAnomaly'];
+  anomalyReason?: string;
+} {
+  const tx = Math.max(0, Math.round(input.txKbps));
+  const rx = Math.max(0, Math.round(input.rxKbps));
+  const total = tx + rx;
+  // Scale 0..100 logarithmically/smoothly up to ~12,000 Kbps (12 Mbps socket)
+  const bandwidthIntensity = Math.min(
+    100,
+    Math.max(input.state === 'LISTEN' ? 4 : 8, Math.round((Math.log10(total + 10) / Math.log10(12000)) * 100)),
+  );
+
+  const isExternal =
+    Boolean(input.remoteAddress) &&
+    input.remoteAddress !== '0.0.0.0' &&
+    input.remoteAddress !== '::' &&
+    input.remoteAddress !== '127.0.0.1' &&
+    input.remoteAddress !== '::1' &&
+    !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(input.remoteAddress);
+
+  if (
+    (tx >= 1800 && tx > rx * 3 && isExternal) ||
+    (tx >= 1200 && input.riskLevel === 'suspicious')
+  ) {
+    return {
+      txKbps: tx,
+      rxKbps: rx,
+      bandwidthIntensity: Math.max(bandwidthIntensity, 78),
+      trafficAnomaly: 'exfiltration_suspected',
+      anomalyReason: `Asymmetric outbound egress (${tx.toLocaleString()} Kbps TX vs ${rx.toLocaleString()} Kbps RX) to ${input.remoteAddress} on port ${input.localPort}`,
+    };
+  }
+
+  if (total >= 3500 || (input.riskLevel === 'suspicious' && total >= 300)) {
+    return {
+      txKbps: tx,
+      rxKbps: rx,
+      bandwidthIntensity: Math.max(bandwidthIntensity, 64),
+      trafficAnomaly: 'spike',
+      anomalyReason: `Unusual socket bandwidth burst (${total.toLocaleString()} Kbps total) on port ${input.localPort}`,
+    };
+  }
+
+  return {
+    txKbps: tx,
+    rxKbps: rx,
+    bandwidthIntensity,
+    trafficAnomaly: 'normal',
+  };
+}
+
+

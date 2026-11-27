@@ -48,6 +48,17 @@ function broadcastStateSync(): void {
   broadcastToDashboards('state:sync', hubStore.getSnapshot());
 }
 
+hubStore.setAlertListener((evt) => {
+  broadcastToDashboards('security:alert', evt);
+});
+
+function getClientIp(req: express.Request): string {
+  const forwarded = typeof req.headers['x-forwarded-for'] === 'string'
+    ? req.headers['x-forwarded-for'].split(',')[0]?.trim()
+    : '';
+  return (forwarded || req.ip || '127.0.0.1').replace('::ffff:', '');
+}
+
 function requireAuth(
   req: express.Request,
   res: express.Response,
@@ -84,6 +95,11 @@ app.post('/api/auth/claim', (req, res) => {
 });
 
 app.post('/api/auth/login', (req, res) => {
+  const callerIp = getClientIp(req);
+  if (hubStore.isIpBlocked(callerIp)) {
+    res.status(403).json({ error: 'Source IP is blocked by Zero-Trust security policy.' });
+    return;
+  }
   const passcode = String(req.body?.passcode ?? '');
   if (!passcode) {
     res.status(400).json({ error: 'Passcode is required.' });
@@ -91,6 +107,7 @@ app.post('/api/auth/login', (req, res) => {
   }
   const token = hubStore.verifyAdminLogin(passcode);
   if (!token) {
+    broadcastStateSync();
     res.status(401).json({ error: 'Invalid administrator passcode.' });
     return;
   }
@@ -692,6 +709,143 @@ app.patch('/api/settings', requireAuth, (req, res) => {
   res.json({ settings });
 });
 
+// --- Security Agents, Attack Tracing & Firewall ---
+app.patch('/api/security/agents/:id', requireAuth, (req, res) => {
+  const enabled = typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined;
+  const mode = req.body?.mode === 'enforce' || req.body?.mode === 'monitor' ? req.body.mode : undefined;
+  const agent = hubStore.updateSecurityAgent(req.params.id, { enabled, mode });
+  if (!agent) {
+    res.status(404).json({ error: 'Security agent not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ agent });
+});
+
+app.post('/api/security/scan', (_req, res) => {
+  const result = hubStore.runSecurityAgentScan();
+  broadcastStateSync();
+  res.json(result);
+});
+
+app.post('/api/security/trace', (req, res) => {
+  const connectionId = typeof req.body?.connectionId === 'string' ? req.body.connectionId : undefined;
+  const wirelessLinkId = typeof req.body?.wirelessLinkId === 'string' ? req.body.wirelessLinkId : undefined;
+  const trace = hubStore.createTraceForConnection({ connectionId, wirelessLinkId });
+  if (!trace) {
+    res.status(404).json({ error: 'Connection or wireless link not found to trace.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ trace });
+});
+
+app.post('/api/security/traces/:id/resolve', requireAuth, (req, res) => {
+  const status = req.body?.status === 'blocked' ? 'blocked' : 'mitigated';
+  const trace = hubStore.resolveAttackTrace(req.params.id, status);
+  if (!trace) {
+    res.status(404).json({ error: 'Attack trace not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ trace });
+});
+
+app.post('/api/security/block-ip', requireAuth, (req, res) => {
+  const ip = String(req.body?.ip ?? '').trim();
+  const reason = String(req.body?.reason ?? 'Manual firewall block');
+  const traceId = typeof req.body?.traceId === 'string' ? req.body.traceId : undefined;
+  if (!ip || ip === '0.0.0.0' || ip === '127.0.0.1' || ip === '::1') {
+    res.status(400).json({ error: 'Cannot block loopback or wildcard address.' });
+    return;
+  }
+  if (!isValidLocalIpOrHostname(ip) && !ip.includes(':')) {
+    res.status(400).json({ error: 'Invalid IP address format.' });
+    return;
+  }
+  const rule = hubStore.blockIpAddress(ip, reason, traceId);
+  broadcastStateSync();
+  res.json({ rule });
+});
+
+app.delete('/api/security/block-ip/:ip', requireAuth, (req, res) => {
+  const ok = hubStore.unblockIpAddress(decodeURIComponent(req.params.ip));
+  if (!ok) {
+    res.status(404).json({ error: 'Blocked IP rule not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ ok: true });
+});
+
+app.post('/api/security/simulate-probe', (req, res) => {
+  const raw = String(req.body?.scenario ?? 'port_scan');
+  const scenario =
+    raw === 'brute_force' || raw === 'rogue_wifi' || raw === 'exfiltration' || raw === 'port_scan'
+      ? raw
+      : 'port_scan';
+  const result = hubStore.simulateAttackProbe(scenario);
+  broadcastStateSync();
+  res.json(result);
+});
+
+app.post('/api/security/watchlist', requireAuth, (req, res) => {
+  const ipAddress = String(req.body?.ipAddress ?? '').trim();
+  if (!ipAddress || (!isValidLocalIpOrHostname(ipAddress) && !ipAddress.includes(':'))) {
+    res.status(400).json({ error: 'Enter a valid IPv4/IPv6 address or host to monitor.' });
+    return;
+  }
+  const threat = hubStore.upsertWatchedThreat({
+    ipAddress,
+    label: typeof req.body?.label === 'string' ? req.body.label : undefined,
+    notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+    traceId: typeof req.body?.traceId === 'string' ? req.body.traceId : undefined,
+    autoAlertOnActivity:
+      typeof req.body?.autoAlertOnActivity === 'boolean' ? req.body.autoAlertOnActivity : true,
+  });
+  broadcastStateSync();
+  res.json({ threat });
+});
+
+app.patch('/api/security/watchlist/:id', requireAuth, (req, res) => {
+  const updated = hubStore.updateWatchedThreat(req.params.id, {
+    label: typeof req.body?.label === 'string' ? req.body.label : undefined,
+    notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+    status:
+      req.body?.status === 'watching' || req.body?.status === 'escalated' || req.body?.status === 'blocked'
+        ? req.body.status
+        : undefined,
+    autoAlertOnActivity:
+      typeof req.body?.autoAlertOnActivity === 'boolean' ? req.body.autoAlertOnActivity : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Watched threat not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ threat: updated });
+});
+
+app.post('/api/security/watchlist/:id/check', (req, res) => {
+  const result = hubStore.checkWatchedThreat(req.params.id);
+  if (!result) {
+    res.status(404).json({ error: 'Watched threat not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json(result);
+});
+
+app.delete('/api/security/watchlist/:id', requireAuth, (req, res) => {
+  const ok = hubStore.removeWatchedThreat(req.params.id);
+  if (!ok) {
+    res.status(404).json({ error: 'Watched threat not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ ok: true });
+});
+
 // --- AI Network Assistant ---
 app.post('/api/ai/chat', async (req, res) => {
   try {
@@ -799,6 +953,12 @@ async function startServer() {
             downloadMbps: typeof msg.downloadMbps === 'number' ? msg.downloadMbps : 0.4,
           });
           broadcastStateSync();
+        } else if (type === 'agent:security_telemetry' && boundDeviceId) {
+          hubStore.recordCompanionTelemetry(boundDeviceId, {
+            ports: Array.isArray(msg.ports) ? msg.ports : undefined,
+            wireless: msg.wireless && typeof msg.wireless === 'object' ? (msg.wireless as never) : undefined,
+          });
+          broadcastStateSync();
         } else if (type === 'remote:frame' && boundDeviceId) {
           broadcastToDashboards('remote:frame', {
             deviceId: boundDeviceId,
@@ -853,6 +1013,18 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  setInterval(() => {
+    if (dashboardClients.size === 0) return;
+    const snap = hubStore.getSnapshot();
+    broadcastToDashboards('security:telemetry', {
+      portConnections: snap.portConnections,
+      wirelessLinks: snap.wirelessLinks,
+      securityAgents: snap.securityAgents,
+      blockedIps: snap.blockedIps,
+      watchedThreats: snap.watchedThreats,
+    });
+  }, 4000);
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Connexis Personal Network OS listening on http://localhost:${PORT}`);

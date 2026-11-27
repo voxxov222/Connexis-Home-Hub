@@ -33,7 +33,7 @@
       "storageUsedBytes": 19327352832,
       "storageTotalBytes": 274877906944,
       "agentConnected": true,
-      "remoteControlAuthorized": false,
+      "remoteControlAuthorized": true,
       "encryptionProtocol": "TLS 1.3 / WSS",
       "isDemo": false,
       "lastSeenAt": "2026-11-27T12:55:16.079Z",
@@ -168,7 +168,7 @@
       "ipAddress": "192.168.1.64",
       "discoveryMethod": "demo",
       "status": "idle",
-      "trustState": "pending",
+      "trustState": "trusted",
       "connectionQuality": "fair",
       "latencyMs": 41,
       "uploadMbps": 0.4,
@@ -185,8 +185,8 @@
       "sharedFolderIds": []
     },
     {
-      "id": "dev-05d808f9",
-      "name": "vca",
+      "id": "dev-a8063773",
+      "name": "Vca",
       "hostname": "vca.local",
       "os": "Android",
       "category": "mobile",
@@ -206,7 +206,7 @@
       "remoteControlAuthorized": false,
       "encryptionProtocol": "TLS 1.3 / WSS",
       "isDemo": false,
-      "lastSeenAt": "2026-11-27T13:52:37.685Z",
+      "lastSeenAt": "2026-11-27T14:39:10.932Z",
       "sharedFolderIds": [
         "fld-home"
       ]
@@ -222,7 +222,10 @@
         "dev-hub-host",
         "dev-demo-win11",
         "dev-demo-mac",
-        "dev-demo-nas"
+        "dev-demo-nas",
+        "dev-demo-android",
+        "dev-demo-guest",
+        "dev-05d808f9"
       ],
       "accessLevel": "read-write",
       "createdAt": "2026-11-27T12:55:16.079Z"
@@ -318,6 +321,32 @@
   ],
   "transfers": [
     {
+      "id": "xfer-814f322d",
+      "fileName": "vca-card-rayquaza-ex.gif",
+      "sizeBytes": 1566221,
+      "bytesTransferred": 1566221,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-05d808f9",
+      "folderId": "fld-360a7833",
+      "status": "completed",
+      "direction": "p2p",
+      "startedAt": "2026-11-27T14:38:08.531Z",
+      "completedAt": "2026-11-27T14:38:08.531Z"
+    },
+    {
+      "id": "xfer-ff0303f2",
+      "fileName": "Welcome-to-Connexis.md",
+      "sizeBytes": 374,
+      "bytesTransferred": 374,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-demo-win11",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "p2p",
+      "startedAt": "2026-11-27T14:37:07.549Z",
+      "completedAt": "2026-11-27T14:37:07.549Z"
+    },
+    {
       "id": "xfer-bf7768a4",
       "fileName": "vca-card-rayquaza-ex.gif",
       "sizeBytes": 1566221,
@@ -344,8 +373,158 @@
       "completedAt": "2026-11-27T13:37:28.472Z"
     }
   ],
-  "remoteSessions": [],
+  "remoteSessions": [
+    {
+      "id": "rem-8849f6c5",
+      "targetDeviceId": "dev-hub-host",
+      "requesterName": "Hub Administrator",
+      "status": "active",
+      "permissions": {
+        "viewScreen": true,
+        "controlInput": true,
+        "clipboardSync": true,
+        "fileAccess": true,
+        "powerActions": true
+      },
+      "startedAt": "2026-11-27T14:35:42.481Z",
+      "lastActivityAt": "2026-11-27T14:36:03.382Z",
+      "authorizedAt": "2026-11-27T14:35:47.040Z",
+      "clipboardText": "hi\n"
+    }
+  ],
   "securityEvents": [
+    {
+      "id": "sec-95e1882c",
+      "timestamp": "2026-11-27T14:41:13.426Z",
+      "severity": "info",
+      "category": "policy",
+      "title": "Keeping Tabs On 198.51.100.42",
+      "description": "Added Frankfurt Scanner (Frankfurt, DE) to Threat Watchlist.",
+      "sourceIp": "198.51.100.42",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-7ee33767",
+      "timestamp": "2026-11-27T14:39:51.514Z",
+      "severity": "info",
+      "category": "policy",
+      "title": "Keeping Tabs On 203.0.113.91",
+      "description": "Added Suspicious Outbound Data Exfiltration (Port 8443) (Tokyo, JP) to Threat Watchlist.",
+      "sourceIp": "203.0.113.91",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-f2cac297",
+      "timestamp": "2026-11-27T14:39:37.109Z",
+      "severity": "critical",
+      "category": "port_alert",
+      "title": "Threat Detected: Suspicious Outbound Data Exfiltration",
+      "description": "Defense drill: Sustained outbound egress spike (7,850 Kbps TX vs 140 Kbps RX) from Vault NAS 4-Bay (Demo) to external endpoint 203.0.113.91:8443.",
+      "deviceId": "dev-demo-nas",
+      "actor": "Port & Socket Watcher",
+      "traceId": "trc-6e0373fe",
+      "sourceIp": "203.0.113.91",
+      "targetPort": 8443
+    },
+    {
+      "id": "sec-dc3044fd",
+      "timestamp": "2026-11-27T14:39:10.102Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Device Enrolled: Vca",
+      "description": "Connected via QR (192.168.1.90). Trust state: trusted.",
+      "deviceId": "dev-a8063773",
+      "actor": "Enrollment Service"
+    },
+    {
+      "id": "sec-2de69bb7",
+      "timestamp": "2026-11-27T14:38:46.566Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-34ad5dd0",
+      "timestamp": "2026-11-27T14:38:36.471Z",
+      "severity": "info",
+      "category": "policy",
+      "title": "Device Removed: vca",
+      "description": "Device (192.168.1.90) removed from network hub.",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-2bba3348",
+      "timestamp": "2026-11-27T14:37:40.729Z",
+      "severity": "info",
+      "category": "policy",
+      "title": "Device Trust Updated: Living Room Tablet (Demo)",
+      "description": "Trust status changed to trusted.",
+      "deviceId": "dev-demo-guest",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-f4fd6a48",
+      "timestamp": "2026-11-27T14:37:13.743Z",
+      "severity": "info",
+      "category": "file_share",
+      "title": "Folder Permissions Updated: Home Shared",
+      "description": "Updated to read-write for 7 devices.",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-d0af04af",
+      "timestamp": "2026-11-27T14:36:07.362Z",
+      "severity": "warning",
+      "category": "remote_access",
+      "title": "Remote Power Command: lock",
+      "description": "Target device companion agent is offline; command queued/not executed on OS.",
+      "deviceId": "dev-hub-host",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-56498fbd",
+      "timestamp": "2026-11-27T14:35:47.040Z",
+      "severity": "info",
+      "category": "remote_access",
+      "title": "Remote Control Authorized",
+      "description": "Session rem-8849f6c5 approved by user.",
+      "deviceId": "dev-hub-host",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-a1cdd358",
+      "timestamp": "2026-11-27T14:35:42.481Z",
+      "severity": "info",
+      "category": "remote_access",
+      "title": "Remote Session Requested",
+      "description": "Hub Administrator requested remote access to Connexis Hub (localhost).",
+      "deviceId": "dev-hub-host",
+      "actor": "Hub Administrator"
+    },
+    {
+      "id": "sec-cd663677",
+      "timestamp": "2026-11-27T14:35:04.824Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-56b0eb71",
+      "timestamp": "2026-11-27T14:21:10.873Z",
+      "severity": "critical",
+      "category": "port_alert",
+      "title": "Blocked: SYN Port Sweep (Ports 22, 445, 4444)",
+      "description": "Defense drill: Rapid half-open SYN_RECV probe detected from 198.51.100.84 targeting port 4444 on Connexis Hub (localhost).",
+      "deviceId": "dev-hub-host",
+      "actor": "Port & Socket Watcher",
+      "traceId": "trc-5bb059d1",
+      "sourceIp": "198.51.100.84",
+      "targetPort": 4444
+    },
     {
       "id": "sec-7a2c384b",
       "timestamp": "2026-11-27T13:52:48.257Z",
@@ -502,38 +681,335 @@
     }
   ],
   "deviceCredentials": {
-    "dev-05d808f9": "75e849580bb9947fb9780c413cf226b7242dcb8c500a5a7e"
+    "dev-a8063773": "a68dbc9fc0612299cf71aeffceb474c325de93070b22fef1"
   },
   "enrollmentTokens": [
     {
-      "token": "324e906021ff57efc5559df1dc81a120",
-      "shortCode": "710312",
-      "createdAt": 1795787465666,
-      "expiresAt": 1795788365666,
+      "token": "19bb80ad3883a0db3ff9253d50e1b169",
+      "shortCode": "973329",
+      "createdAt": 1795790104824,
+      "expiresAt": 1795791004824,
       "deviceNameHint": "Personal Device",
       "consumed": false
     },
     {
-      "token": "107893c02b918c87d31b2a644fca499a",
-      "shortCode": "646039",
-      "createdAt": 1795787491947,
-      "expiresAt": 1795788391947,
+      "token": "5784fffa5cfeca7736f6a2d540a45012",
+      "shortCode": "815343",
+      "createdAt": 1795790326566,
+      "expiresAt": 1795791226566,
       "deviceNameHint": "Personal Device",
       "consumed": true,
-      "pairedDeviceId": "dev-05d808f9",
-      "pairedDeviceName": "vca",
-      "pairedAt": 1795787552677
+      "pairedDeviceId": "dev-a8063773",
+      "pairedDeviceName": "Vca",
+      "pairedAt": 1795790350103
+    }
+  ],
+  "securityAgents": [
+    {
+      "id": "agent-ports",
+      "name": "Port & Socket Watcher",
+      "role": "port_watcher",
+      "description": "Inspects /proc/net TCP/UDP listeners, half-open SYN_RECV floods, and risky service ports.",
+      "enabled": true,
+      "mode": "enforce",
+      "status": "alerting",
+      "inspectedCount": 44,
+      "blockedCount": 1,
+      "lastScanAt": "2026-11-27T14:39:37.109Z"
     },
     {
-      "token": "4fff9303f6ba69e8b67eb94d7981ac08",
-      "shortCode": "136364",
-      "createdAt": 1795787549680,
-      "expiresAt": 1795788449680,
-      "deviceNameHint": "Personal Device",
-      "consumed": true,
-      "pairedDeviceId": "dev-49e55b98",
-      "pairedDeviceName": "Galaxy S25 Ultra",
-      "pairedAt": 1795787567010
+      "id": "agent-wifi",
+      "name": "Wireless Guard (Wi-Fi IDS)",
+      "role": "wireless_guard",
+      "description": "Monitors 2.4/5/6 GHz wireless links, weak encryption, BSSID spoofing, and signal drops.",
+      "enabled": true,
+      "mode": "enforce",
+      "status": "alerting",
+      "inspectedCount": 18,
+      "blockedCount": 0,
+      "lastScanAt": "2026-11-27T14:20:43.024Z"
+    },
+    {
+      "id": "agent-ids",
+      "name": "Intrusion & Brute-Force Sentinel",
+      "role": "intrusion_sentinel",
+      "description": "Detects failed passcode attempts, token guessing, port probes, and traces multi-hop attack paths.",
+      "enabled": true,
+      "mode": "enforce",
+      "status": "active",
+      "inspectedCount": 27,
+      "blockedCount": 0,
+      "lastScanAt": "2026-11-27T14:20:43.024Z"
+    },
+    {
+      "id": "agent-zerotrust",
+      "name": "Zero-Trust Quarantine Enforcer",
+      "role": "zero_trust",
+      "description": "Enforces firewall IP blocks, isolates unverified endpoints, and blocks quarantined remote sessions.",
+      "enabled": true,
+      "mode": "enforce",
+      "status": "active",
+      "inspectedCount": 15,
+      "blockedCount": 0,
+      "lastScanAt": "2026-11-27T14:20:43.024Z"
+    }
+  ],
+  "attackTraces": [
+    {
+      "id": "trc-636563f3",
+      "timestamp": "2026-11-27T14:40:15.665Z",
+      "severity": "info",
+      "attackType": "Wireless Link Audit (5 GHz)",
+      "sourceIp": "192.168.1.90",
+      "sourceMac": "7C:10:C9:A8:41:02",
+      "targetDeviceId": "dev-a8063773",
+      "targetDeviceName": "Vca",
+      "targetPort": 5353,
+      "protocol": "802.11",
+      "interfaceType": "wireless",
+      "agentId": "agent-wifi",
+      "agentName": "Wireless Guard (Wi-Fi IDS)",
+      "status": "active",
+      "summary": "Wireless inspection on Vca (Connexis-Mesh-5G, WPA3-Personal, -49 dBm).",
+      "evidence": [
+        "SSID: Connexis-Mesh-5G · BSSID: 7C:10:C9:A8:41:02",
+        "Band: 5 GHz · Channel 149 · Rate 780 Mbps",
+        "Encryption: WPA3-Personal · Trust: verified"
+      ],
+      "hops": [
+        {
+          "hop": 1,
+          "nodeName": "Originating Endpoint",
+          "ipAddress": "192.168.1.90",
+          "role": "source",
+          "latencyMs": 2,
+          "verdict": "flagged",
+          "detail": "Source MAC 7C:10:C9:A8:41:02 initiated 802.11 traffic"
+        },
+        {
+          "hop": 2,
+          "nodeName": "Home Router / Gateway",
+          "ipAddress": "169.254.8.1",
+          "role": "gateway",
+          "latencyMs": 4,
+          "verdict": "inspected",
+          "detail": "Packet inspected crossing gateway toward 192.168.1.90:5353"
+        },
+        {
+          "hop": 3,
+          "nodeName": "Wireless Access Point (5 GHz / 2.4 GHz)",
+          "ipAddress": "169.254.8.1",
+          "role": "wireless_ap",
+          "latencyMs": 7,
+          "verdict": "flagged",
+          "detail": "802.11 wireless frame captured on Vca radio link"
+        },
+        {
+          "hop": 4,
+          "nodeName": "Vca",
+          "ipAddress": "192.168.1.90",
+          "role": "target_host",
+          "latencyMs": 9,
+          "verdict": "flagged",
+          "detail": "Target socket 802.11/5353 touched on vca.local"
+        },
+        {
+          "hop": 5,
+          "nodeName": "Wireless Guard (Wi-Fi IDS)",
+          "ipAddress": "127.0.0.1",
+          "role": "security_agent",
+          "latencyMs": 1,
+          "verdict": "inspected",
+          "detail": "Agent logged alert & trace for administrator review"
+        }
+      ],
+      "originGeo": {
+        "lat": 37.7749,
+        "lon": -122.4194,
+        "city": "Local LAN",
+        "country": "HOME",
+        "asn": "RFC1918 · Connexis Mesh",
+        "isLocal": true
+      }
+    },
+    {
+      "id": "trc-6e0373fe",
+      "timestamp": "2026-11-27T14:39:37.109Z",
+      "severity": "critical",
+      "attackType": "Suspicious Outbound Data Exfiltration",
+      "sourceIp": "203.0.113.91",
+      "targetDeviceId": "dev-demo-nas",
+      "targetDeviceName": "Vault NAS 4-Bay (Demo)",
+      "targetPort": 8443,
+      "protocol": "TCP",
+      "interfaceType": "ethernet",
+      "agentId": "agent-ports",
+      "agentName": "Port & Socket Watcher",
+      "status": "active",
+      "summary": "Defense drill: Sustained outbound egress spike (7,850 Kbps TX vs 140 Kbps RX) from Vault NAS 4-Bay (Demo) to external endpoint 203.0.113.91:8443.",
+      "evidence": [
+        "Outbound TX rate 7,850 Kbps vs 140 Kbps RX (56:1 egress ratio) on TCP/8443",
+        "External destination 203.0.113.91 (Tokyo AS45102)",
+        "Flagged by Port & Socket Watcher bandwidth anomaly detector"
+      ],
+      "hops": [
+        {
+          "hop": 1,
+          "nodeName": "Originating Endpoint",
+          "ipAddress": "203.0.113.91",
+          "role": "source",
+          "latencyMs": 2,
+          "verdict": "flagged",
+          "detail": "Inbound TCP probe originated from 203.0.113.91"
+        },
+        {
+          "hop": 2,
+          "nodeName": "Home Router / Gateway",
+          "ipAddress": "169.254.8.1",
+          "role": "gateway",
+          "latencyMs": 4,
+          "verdict": "inspected",
+          "detail": "Packet inspected crossing gateway toward 192.168.1.50:8443"
+        },
+        {
+          "hop": 3,
+          "nodeName": "Vault NAS 4-Bay (Demo)",
+          "ipAddress": "192.168.1.50",
+          "role": "target_host",
+          "latencyMs": 9,
+          "verdict": "flagged",
+          "detail": "Target socket TCP/8443 touched on vault-nas.local"
+        },
+        {
+          "hop": 4,
+          "nodeName": "Port & Socket Watcher",
+          "ipAddress": "127.0.0.1",
+          "role": "security_agent",
+          "latencyMs": 1,
+          "verdict": "inspected",
+          "detail": "Agent logged alert & trace for administrator review"
+        }
+      ],
+      "originGeo": {
+        "lat": 35.6762,
+        "lon": 139.6503,
+        "city": "Tokyo",
+        "country": "JP",
+        "asn": "AS45102 · Tokyo Transit",
+        "isLocal": false
+      }
+    },
+    {
+      "id": "trc-5bb059d1",
+      "timestamp": "2026-11-27T14:21:10.872Z",
+      "severity": "critical",
+      "attackType": "SYN Port Sweep (Ports 22, 445, 4444)",
+      "sourceIp": "198.51.100.84",
+      "targetDeviceId": "dev-hub-host",
+      "targetDeviceName": "Connexis Hub (localhost)",
+      "targetPort": 4444,
+      "protocol": "TCP",
+      "interfaceType": "ethernet",
+      "agentId": "agent-ports",
+      "agentName": "Port & Socket Watcher",
+      "status": "blocked",
+      "summary": "Defense drill: Rapid half-open SYN_RECV probe detected from 198.51.100.84 targeting port 4444 on Connexis Hub (localhost).",
+      "evidence": [
+        "TCP SYN_RECV detected on 169.254.8.1:4444 from 198.51.100.84:51942",
+        "Matched risky listener signature (Port 4444)",
+        "Correlated across 3 sequential connection attempts within 800 ms"
+      ],
+      "hops": [
+        {
+          "hop": 1,
+          "nodeName": "Originating Endpoint",
+          "ipAddress": "198.51.100.84",
+          "role": "source",
+          "latencyMs": 2,
+          "verdict": "flagged",
+          "detail": "Inbound TCP probe originated from 198.51.100.84"
+        },
+        {
+          "hop": 2,
+          "nodeName": "Home Router / Gateway",
+          "ipAddress": "169.254.8.1",
+          "role": "gateway",
+          "latencyMs": 4,
+          "verdict": "inspected",
+          "detail": "Packet inspected crossing gateway toward 169.254.8.1:4444"
+        },
+        {
+          "hop": 3,
+          "nodeName": "Connexis Hub (localhost)",
+          "ipAddress": "169.254.8.1",
+          "role": "target_host",
+          "latencyMs": 9,
+          "verdict": "blocked",
+          "detail": "Target socket TCP/4444 touched on localhost"
+        },
+        {
+          "hop": 4,
+          "nodeName": "Port & Socket Watcher",
+          "ipAddress": "127.0.0.1",
+          "role": "security_agent",
+          "latencyMs": 1,
+          "verdict": "blocked",
+          "detail": "Agent enforced auto-block rule for 198.51.100.84"
+        }
+      ],
+      "originGeo": {
+        "lat": 50.1109,
+        "lon": 8.6821,
+        "city": "Frankfurt",
+        "country": "DE",
+        "asn": "AS24940 · Hetzner Online",
+        "isLocal": false
+      }
+    }
+  ],
+  "blockedIps": [
+    {
+      "ip": "198.51.100.84",
+      "reason": "Auto-blocked by Port & Socket Watcher: SYN Port Sweep (Ports 22, 445, 4444)",
+      "blockedAt": "2026-11-27T14:21:10.872Z",
+      "blockedBy": "Port & Socket Watcher",
+      "traceId": "trc-5bb059d1"
+    }
+  ],
+  "watchedThreats": [
+    {
+      "id": "watch-9e52640a",
+      "ipAddress": "198.51.100.42",
+      "label": "Frankfurt Scanner",
+      "city": "Frankfurt",
+      "country": "DE",
+      "asn": "AS24940 · Hetzner Online",
+      "lat": 50.1109,
+      "lon": 8.6821,
+      "status": "watching",
+      "autoAlertOnActivity": true,
+      "hitCount": 1,
+      "firstSeenAt": "2026-11-27T14:41:13.426Z",
+      "lastSeenAt": "2026-11-27T14:41:14.160Z",
+      "linkedTraceIds": [],
+      "notes": "Automated SSH probe check"
+    },
+    {
+      "id": "watch-f195bac7",
+      "ipAddress": "203.0.113.91",
+      "label": "Suspicious Outbound Data Exfiltration (Port 8443)",
+      "city": "Tokyo",
+      "country": "JP",
+      "asn": "AS45102 · Tokyo Transit",
+      "lat": 35.6762,
+      "lon": 139.6503,
+      "status": "watching",
+      "autoAlertOnActivity": true,
+      "hitCount": 1,
+      "firstSeenAt": "2026-11-27T14:39:51.514Z",
+      "lastSeenAt": "2026-11-27T14:39:51.514Z",
+      "linkedTraceIds": [],
+      "notes": ""
     }
   ]
 }

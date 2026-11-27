@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { ConnectDeviceModal } from './components/ConnectDeviceModal.tsx';
 import { DeviceInspectorDrawer } from './components/DeviceInspectorDrawer.tsx';
+import { LiveSecurityPopups } from './components/LiveSecurityPopups.tsx';
 import { PairingCompanionView } from './components/PairingCompanionView.tsx';
 import { type NavSection, NAV_ITEMS, SidebarNav } from './components/SidebarNav.tsx';
 import { AiAssistantView } from './components/views/AiAssistantView.tsx';
@@ -13,9 +14,80 @@ import { MediaSharingView } from './components/views/MediaSharingView.tsx';
 import { MyDevicesView } from './components/views/MyDevicesView.tsx';
 import { NetworkMapView } from './components/views/NetworkMapView.tsx';
 import { RemoteControlView } from './components/views/RemoteControlView.tsx';
-import { SecurityCenterView } from './components/views/SecurityCenterView.tsx';
+import { SecurityCenterView, type SecuritySubTab } from './components/views/SecurityCenterView.tsx';
 import { SettingsView } from './components/views/SettingsView.tsx';
-import type { NetworkDevice, NetworkSnapshot } from './lib/types.ts';
+import { shouldShowNotificationToast } from './lib/networkLogic.ts';
+import type {
+  BlockedIpRule,
+  NetworkDevice,
+  NetworkSnapshot,
+  NotificationPreferences,
+  PortConnection,
+  SecurityAgent,
+  SecurityEvent,
+  WatchedThreat,
+  WirelessLink,
+} from './lib/types.ts';
+
+const NOTIF_PREFS_STORAGE_KEY = 'connexis_notif_prefs_v1';
+
+const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
+  enableLivePopups: true,
+  minimumSeverity: 'all',
+  autoDismissSeconds: 12,
+  soundChime: false,
+  categories: {
+    ports: true,
+    wireless: true,
+    intrusion: true,
+    enrollment: true,
+  },
+};
+
+function loadNotificationPrefs(): NotificationPreferences {
+  try {
+    const raw = localStorage.getItem(NOTIF_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_NOTIFICATION_PREFS;
+    const parsed = JSON.parse(raw) as Partial<NotificationPreferences>;
+    return {
+      enableLivePopups: parsed.enableLivePopups ?? DEFAULT_NOTIFICATION_PREFS.enableLivePopups,
+      minimumSeverity: parsed.minimumSeverity ?? DEFAULT_NOTIFICATION_PREFS.minimumSeverity,
+      autoDismissSeconds: parsed.autoDismissSeconds ?? DEFAULT_NOTIFICATION_PREFS.autoDismissSeconds,
+      soundChime: parsed.soundChime ?? DEFAULT_NOTIFICATION_PREFS.soundChime,
+      categories: {
+        ports: parsed.categories?.ports ?? true,
+        wireless: parsed.categories?.wireless ?? true,
+        intrusion: parsed.categories?.intrusion ?? true,
+        enrollment: parsed.categories?.enrollment ?? true,
+      },
+    };
+  } catch {
+    return DEFAULT_NOTIFICATION_PREFS;
+  }
+}
+
+function playSecurityChime(severity: SecurityEvent['severity']) {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = severity === 'critical' ? 880 : severity === 'warning' ? 660 : 520;
+    gain.gain.setValueAtTime(0.04, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.24);
+    osc.onended = () => {
+      ctx.close().catch(() => {});
+    };
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
 
 export default function App() {
   const [pairCode, setPairCode] = useState<string | null>(() => {
@@ -37,8 +109,28 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [liveFrame, setLiveFrame] = useState<{ deviceId: string; dataUrl: string } | null>(null);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>(loadNotificationPrefs);
+  const [liveToasts, setLiveToasts] = useState<SecurityEvent[]>([]);
+  const [feedPaused, setFeedPaused] = useState(false);
+  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const [securitySubTab, setSecuritySubTab] = useState<SecuritySubTab>('agents');
 
   const wsRef = useRef<WebSocket | null>(null);
+  const prefsRef = useRef(notificationPrefs);
+  const feedPausedRef = useRef(feedPaused);
+
+  useEffect(() => {
+    prefsRef.current = notificationPrefs;
+    try {
+      localStorage.setItem(NOTIF_PREFS_STORAGE_KEY, JSON.stringify(notificationPrefs));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [notificationPrefs]);
+
+  useEffect(() => {
+    feedPausedRef.current = feedPaused;
+  }, [feedPaused]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -83,6 +175,39 @@ export default function App() {
           const msg = JSON.parse(String(event.data));
           if (msg.event === 'state:sync') {
             setSnapshot(msg.payload as NetworkSnapshot);
+          } else if (msg.event === 'security:alert') {
+            const evt = msg.payload as SecurityEvent;
+            setSnapshot((prev) => {
+              if (!prev) return prev;
+              const deduped = [evt, ...prev.securityEvents.filter((e) => e.id !== evt.id)].slice(0, 60);
+              return { ...prev, securityEvents: deduped };
+            });
+            if (!feedPausedRef.current && shouldShowNotificationToast(evt, prefsRef.current)) {
+              setLiveToasts((prev) => [evt, ...prev.filter((t) => t.id !== evt.id)].slice(0, 4));
+              if (prefsRef.current.soundChime) {
+                playSecurityChime(evt.severity);
+              }
+            }
+          } else if (msg.event === 'security:telemetry') {
+            const payload = msg.payload as {
+              portConnections?: PortConnection[];
+              wirelessLinks?: WirelessLink[];
+              securityAgents?: SecurityAgent[];
+              blockedIps?: BlockedIpRule[];
+              watchedThreats?: WatchedThreat[];
+            };
+            setSnapshot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    portConnections: payload.portConnections ?? prev.portConnections,
+                    wirelessLinks: payload.wirelessLinks ?? prev.wirelessLinks,
+                    securityAgents: payload.securityAgents ?? prev.securityAgents,
+                    blockedIps: payload.blockedIps ?? prev.blockedIps,
+                    watchedThreats: payload.watchedThreats ?? prev.watchedThreats,
+                  }
+                : prev,
+            );
           } else if (msg.event === 'remote:frame') {
             setLiveFrame({ deviceId: msg.payload.deviceId, dataUrl: msg.payload.dataUrl });
           }
@@ -148,6 +273,46 @@ export default function App() {
     setSessionToken(null);
   };
 
+  const handleDismissToast = useCallback((id: string) => {
+    setLiveToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const handleBlockIp = async (ip: string, reason: string, traceId?: string) => {
+    const res = await fetch('/api/security/block-ip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ ip, reason, traceId }),
+    });
+    if (res.status === 401) {
+      setAuthModalOpen(true);
+      return;
+    }
+    await fetchState();
+  };
+
+  const handleUnblockIp = async (ip: string) => {
+    const res = await fetch(`/api/security/block-ip/${encodeURIComponent(ip)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (res.status === 401) {
+      setAuthModalOpen(true);
+      return;
+    }
+    await fetchState();
+  };
+
+  const handleTraceAlert = (evt: SecurityEvent) => {
+    setActiveSection('security');
+    setSecuritySubTab('trace');
+    if (evt.traceId) {
+      setSelectedTraceId(evt.traceId);
+    } else if (snapshot?.attackTraces[0]) {
+      setSelectedTraceId(snapshot.attackTraces[0].id);
+    }
+    handleDismissToast(evt.id);
+  };
+
   if (pairCode !== null) {
     return (
       <PairingCompanionView
@@ -191,6 +356,7 @@ export default function App() {
   const selectedDevice: NetworkDevice | null =
     snapshot.devices.find((d) => d.id === selectedDeviceId) || null;
   const pendingCount = snapshot.devices.filter((d) => d.trustState === 'pending').length;
+  const activeAlertCount = snapshot.attackTraces.filter((t) => t.status === 'active').length;
   const activeNavLabel = NAV_ITEMS.find((i) => i.id === activeSection)?.label ?? 'Home Dashboard';
 
   return (
@@ -199,7 +365,7 @@ export default function App() {
         active={activeSection}
         onSelect={setActiveSection}
         hubName={snapshot.settings.hubName}
-        pendingCount={pendingCount}
+        pendingCount={pendingCount + activeAlertCount}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -317,6 +483,16 @@ export default function App() {
               authHeaders={authHeaders}
               onRefreshState={fetchState}
               onRequireAuth={() => setAuthModalOpen(true)}
+              notificationPrefs={notificationPrefs}
+              onUpdateNotificationPrefs={setNotificationPrefs}
+              feedPaused={feedPaused}
+              onToggleFeedPaused={() => setFeedPaused((v) => !v)}
+              selectedTraceId={selectedTraceId}
+              onSelectTraceId={setSelectedTraceId}
+              activeSubTab={securitySubTab}
+              onChangeSubTab={setSecuritySubTab}
+              onBlockIp={handleBlockIp}
+              onUnblockIp={handleUnblockIp}
             />
           )}
 
@@ -374,6 +550,16 @@ export default function App() {
         onAuthenticated={(token) => {
           setSessionToken(token);
           fetchState();
+        }}
+      />
+
+      <LiveSecurityPopups
+        toasts={liveToasts}
+        prefs={notificationPrefs}
+        onDismiss={handleDismissToast}
+        onTraceAlert={handleTraceAlert}
+        onBlockIp={(ip, reason, traceId) => {
+          void handleBlockIp(ip, reason, traceId);
         }}
       />
     </div>

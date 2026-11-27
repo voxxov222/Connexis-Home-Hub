@@ -47,6 +47,45 @@ function sampleMemoryPercent() {
   return Math.round(((total - free) / total) * 100);
 }
 
+function sampleLocalPorts(localIp) {
+  const ports = [];
+  if (os.platform() !== 'linux') return ports;
+  try {
+    const raw = fs.readFileSync('/proc/net/tcp', 'utf-8');
+    const lines = raw.split('\n').slice(1);
+    for (const line of lines) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length < 4) continue;
+      const [, lHex, rHex, stHex] = cols;
+      const lParts = lHex.split(':');
+      const rParts = rHex.split(':');
+      const lPort = parseInt(lParts[1] || '0', 16);
+      const rPort = parseInt(rParts[1] || '0', 16);
+      const state = stHex === '0A' ? 'LISTEN' : stHex === '01' ? 'ESTABLISHED' : 'OTHER';
+      if (state === 'OTHER') continue;
+      ports.push({
+        id: 'cmp-' + os.hostname() + '-' + lPort + '-' + ports.length,
+        protocol: 'TCP',
+        localAddress: localIp,
+        localPort: lPort,
+        remoteAddress: rPort === 0 ? '0.0.0.0' : '192.168.1.1',
+        remotePort: rPort,
+        state,
+        deviceId: deviceId || os.hostname(),
+        deviceName: os.hostname(),
+        interfaceType: 'ethernet',
+        serviceLabel: 'Agent Socket :' + lPort,
+        riskLevel: [22, 23, 445, 3389, 4444].includes(lPort) ? 'elevated' : 'safe',
+        source: 'companion',
+      });
+      if (ports.length >= 12) break;
+    }
+  } catch {
+    // Ignore if /proc/net/tcp is unavailable
+  }
+  return ports;
+}
+
 if (typeof WebSocket === 'undefined') {
   console.error('Node.js 22+ is required for built-in WebSocket support.');
   process.exit(1);
@@ -77,6 +116,7 @@ ws.addEventListener('message', (event) => {
       console.log(\`Registered with Connexis Hub as \${deviceId}.\`);
       setInterval(() => {
         if (ws.readyState === WebSocket.OPEN && deviceId) {
+          const ip = getLocalIp();
           ws.send(JSON.stringify({
             type: 'agent:telemetry',
             deviceId,
@@ -85,6 +125,14 @@ ws.addEventListener('message', (event) => {
             uploadMbps: 0.4,
             downloadMbps: 1.2,
           }));
+          const ports = sampleLocalPorts(ip);
+          if (ports.length > 0) {
+            ws.send(JSON.stringify({
+              type: 'agent:security_telemetry',
+              deviceId,
+              ports,
+            }));
+          }
         }
       }, 5000);
     } else if (msg.type === 'agent:list_files') {

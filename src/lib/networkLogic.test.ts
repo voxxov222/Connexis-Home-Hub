@@ -5,13 +5,27 @@ import {
   calculateStorageSummary,
   canDeviceAccessFolder,
   classifyConnectionQuality,
+  classifyPortRisk,
+  classifyPortTrafficIntensity,
   detectMediaKind,
   evaluateAutomationRules,
   formatBytes,
   isValidLocalIpOrHostname,
+  mapProcNetTcpState,
+  parseProcNetHexAddress,
+  resolveIpGeoLocation,
   sanitizeFileName,
+  shouldShowNotificationToast,
 } from './networkLogic.ts';
-import type { AutomationRule, NetworkDevice, RemoteSession, SharedFile, SharedFolder } from './types.ts';
+import type {
+  AutomationRule,
+  NetworkDevice,
+  NotificationPreferences,
+  RemoteSession,
+  SecurityEvent,
+  SharedFile,
+  SharedFolder,
+} from './types.ts';
 
 test('isValidLocalIpOrHostname validates IPv4 and local hostnames accurately', () => {
   assert.equal(isValidLocalIpOrHostname('192.168.1.42'), true);
@@ -165,3 +179,119 @@ test('calculateStorageSummary and sanitizeFileName work accurately', () => {
   assert.equal(summary.sharedFilesCount, 1);
   assert.equal(sanitizeFileName('../../etc/passwd'), '.._.._etc_passwd');
 });
+
+test('parseProcNetHexAddress and mapProcNetTcpState decode Linux socket tables', () => {
+  assert.deepEqual(parseProcNetHexAddress('0100007F:0BB8'), { address: '127.0.0.1', port: 3000 });
+  assert.deepEqual(parseProcNetHexAddress('00000000:0016'), { address: '0.0.0.0', port: 22 });
+  assert.deepEqual(
+    parseProcNetHexAddress('00000000000000000000000001000000:01BB', true),
+    { address: '::1', port: 443 },
+  );
+  assert.equal(mapProcNetTcpState('0A'), 'LISTEN');
+  assert.equal(mapProcNetTcpState('01'), 'ESTABLISHED');
+  assert.equal(mapProcNetTcpState('03'), 'SYN_RECV');
+});
+
+test('classifyPortRisk identifies risky ports, SYN_RECV, and external listeners', () => {
+  const suspicious = classifyPortRisk(4444, 'LISTEN', '0.0.0.0', '0.0.0.0');
+  assert.equal(suspicious.riskLevel, 'suspicious');
+
+  const synRecv = classifyPortRisk(3000, 'SYN_RECV', '192.168.1.2', '198.51.100.7');
+  assert.equal(synRecv.riskLevel, 'suspicious');
+
+  const elevated = classifyPortRisk(22, 'LISTEN', '0.0.0.0', '0.0.0.0');
+  assert.equal(elevated.riskLevel, 'elevated');
+
+  const safe = classifyPortRisk(3000, 'LISTEN', '127.0.0.1', '0.0.0.0');
+  assert.equal(safe.riskLevel, 'safe');
+  assert.equal(safe.serviceLabel, 'Connexis Hub');
+});
+
+test('shouldShowNotificationToast honors severity and category filters', () => {
+  const prefs: NotificationPreferences = {
+    enableLivePopups: true,
+    minimumSeverity: 'warning_critical',
+    autoDismissSeconds: 6,
+    soundChime: false,
+    categories: {
+      ports: true,
+      wireless: false,
+      intrusion: true,
+      enrollment: true,
+    },
+  };
+  const infoEvt: SecurityEvent = {
+    id: 'e1',
+    timestamp: new Date().toISOString(),
+    severity: 'info',
+    category: 'port_alert',
+    title: 'Port check',
+    description: 'Clean',
+    actor: 'Watcher',
+  };
+  const wirelessEvt: SecurityEvent = {
+    ...infoEvt,
+    id: 'e2',
+    severity: 'critical',
+    category: 'wireless_alert',
+  };
+  const intrusionEvt: SecurityEvent = {
+    ...infoEvt,
+    id: 'e3',
+    severity: 'critical',
+    category: 'intrusion',
+  };
+  assert.equal(shouldShowNotificationToast(infoEvt, prefs), false);
+  assert.equal(shouldShowNotificationToast(wirelessEvt, prefs), false);
+  assert.equal(shouldShowNotificationToast(intrusionEvt, prefs), true);
+});
+
+test('resolveIpGeoLocation distinguishes LAN addresses from global threat origins', () => {
+  const lan = resolveIpGeoLocation('192.168.1.44');
+  assert.equal(lan.isLocal, true);
+  assert.equal(lan.country, 'HOME');
+
+  const frankfurt = resolveIpGeoLocation('198.51.100.84');
+  assert.equal(frankfurt.isLocal, false);
+  assert.equal(frankfurt.city, 'Frankfurt');
+  assert.equal(frankfurt.country, 'DE');
+
+  const tokyo = resolveIpGeoLocation('203.0.113.91');
+  assert.equal(tokyo.isLocal, false);
+  assert.equal(tokyo.city, 'Tokyo');
+});
+
+test('classifyPortTrafficIntensity detects exfiltration and unusual traffic spikes', () => {
+  const exfil = classifyPortTrafficIntensity({
+    txKbps: 6400,
+    rxKbps: 180,
+    remoteAddress: '203.0.113.91',
+    riskLevel: 'elevated',
+    localPort: 8443,
+    state: 'ESTABLISHED',
+  });
+  assert.equal(exfil.trafficAnomaly, 'exfiltration_suspected');
+  assert.ok(exfil.bandwidthIntensity >= 78);
+
+  const spike = classifyPortTrafficIntensity({
+    txKbps: 1400,
+    rxKbps: 2800,
+    remoteAddress: '192.168.1.50',
+    riskLevel: 'safe',
+    localPort: 445,
+    state: 'ESTABLISHED',
+  });
+  assert.equal(spike.trafficAnomaly, 'spike');
+
+  const normal = classifyPortTrafficIntensity({
+    txKbps: 42,
+    rxKbps: 120,
+    remoteAddress: '192.168.1.12',
+    riskLevel: 'safe',
+    localPort: 3000,
+    state: 'ESTABLISHED',
+  });
+  assert.equal(normal.trafficAnomaly, 'normal');
+});
+
+

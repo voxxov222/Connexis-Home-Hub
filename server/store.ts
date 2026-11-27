@@ -4,25 +4,38 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   classifyConnectionQuality,
+  classifyPortTrafficIntensity,
   detectMediaKind,
   evaluateAutomationRules,
   inferDeviceCategory,
+  resolveIpGeoLocation,
   sanitizeFileName,
 } from '../src/lib/networkLogic.ts';
 import type {
+  AttackTrace,
   AutomationRule,
   AutomationRun,
+  BlockedIpRule,
   DeviceOS,
   FileTransfer,
   HubSettings,
   NetworkDevice,
   NetworkSnapshot,
+  PortConnection,
   RemotePermissions,
   RemoteSession,
+  SecurityAgent,
   SecurityEvent,
   SharedFile,
   SharedFolder,
+  WatchedThreat,
+  WirelessLink,
 } from '../src/lib/types.ts';
+import {
+  buildAttackTrace,
+  buildDeviceTelemetrySnapshot,
+  createDefaultSecurityAgents,
+} from './securityMonitor.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const SHARED_ROOT = path.resolve(DATA_DIR, 'shared');
@@ -50,6 +63,10 @@ interface PersistedState {
   transfers: FileTransfer[];
   remoteSessions: RemoteSession[];
   securityEvents: SecurityEvent[];
+  securityAgents?: SecurityAgent[];
+  attackTraces?: AttackTrace[];
+  blockedIps?: BlockedIpRule[];
+  watchedThreats?: WatchedThreat[];
   automations: AutomationRule[];
   automationRuns: AutomationRun[];
   deviceCredentials: Record<string, string>;
@@ -400,6 +417,31 @@ function buildSeedState(): PersistedState {
     transfers: [],
     remoteSessions: [],
     securityEvents,
+    securityAgents: createDefaultSecurityAgents(),
+    attackTraces: [
+      buildAttackTrace({
+        attackType: 'Unverified Wireless Association',
+        severity: 'warning',
+        sourceIp: '192.168.1.64',
+        sourceMac: '84:D8:1B:44:2E:11',
+        targetDevice: demoDevices[4],
+        gatewayIp,
+        targetPort: 5353,
+        protocol: '802.11',
+        interfaceType: 'wireless',
+        agentId: 'agent-wifi',
+        agentName: 'Wireless Guard (Wi-Fi IDS)',
+        autoBlocked: false,
+        summary:
+          'Living Room Tablet (Demo) associated on 2.4 GHz without TLS companion credentials and remains pending trust approval.',
+        evidence: [
+          '802.11 association on Channel 6 (2.4 GHz), RSSI -71 dBm',
+          'Device trustState=pending; access to shared folders and remote control withheld',
+          'mDNS / Bonjour broadcast observed on UDP/5353',
+        ],
+      }),
+    ],
+    blockedIps: [],
     automations,
     automationRuns: [
       {
@@ -412,6 +454,7 @@ function buildSeedState(): PersistedState {
       },
     ],
     deviceCredentials: {},
+    enrollmentTokens: [],
   };
 }
 
@@ -420,6 +463,10 @@ class HubStore {
   private enrollmentTokens = new Map<string, EnrollmentToken>();
   private activeSessions = new Map<string, { token: string; createdAt: number; role: 'admin' }>();
   private sessionSigningSecret: string;
+  private companionPorts = new Map<string, PortConnection[]>();
+  private companionWireless = new Map<string, WirelessLink>();
+  private extraDynamicConnections: PortConnection[] = [];
+  private onSecurityAlert?: (evt: SecurityEvent) => void;
 
   constructor() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -435,6 +482,23 @@ class HubStore {
         if (process.env.HUB_ADMIN_PASSCODE?.trim()) {
           this.state.settings.adminClaimed = true;
         }
+        if (!Array.isArray(this.state.securityAgents) || this.state.securityAgents.length === 0) {
+          this.state.securityAgents = createDefaultSecurityAgents();
+        }
+        if (!Array.isArray(this.state.attackTraces)) {
+          this.state.attackTraces = [];
+        }
+        if (!Array.isArray(this.state.blockedIps)) {
+          this.state.blockedIps = [];
+        }
+        if (!Array.isArray(this.state.watchedThreats)) {
+          this.state.watchedThreats = [];
+        }
+        for (const trc of this.state.attackTraces) {
+          if (!trc.originGeo) {
+            trc.originGeo = resolveIpGeoLocation(trc.sourceIp);
+          }
+        }
         const now = Date.now();
         for (const rec of this.state.enrollmentTokens ?? []) {
           if (now <= rec.expiresAt + 5 * 60 * 1000) {
@@ -449,6 +513,10 @@ class HubStore {
       this.state = buildSeedState();
       this.persist();
     }
+  }
+
+  setAlertListener(cb: (evt: SecurityEvent) => void): void {
+    this.onSecurityAlert = cb;
   }
 
   private persist(): void {
@@ -470,6 +538,13 @@ class HubStore {
       ? this.state.devices
       : this.state.devices.filter((d) => !d.isDemo);
 
+    const { portConnections, wirelessLinks } = buildDeviceTelemetrySnapshot(
+      visibleDevices,
+      this.companionPorts,
+      this.companionWireless,
+      this.extraDynamicConnections,
+    );
+
     return {
       settings: {
         ...this.state.settings,
@@ -481,6 +556,12 @@ class HubStore {
       transfers: this.state.transfers.slice(0, 40),
       remoteSessions: this.state.remoteSessions.slice(0, 20),
       securityEvents: this.state.securityEvents.slice(0, 60),
+      securityAgents: this.state.securityAgents ?? [],
+      portConnections,
+      wirelessLinks,
+      attackTraces: (this.state.attackTraces ?? []).slice(0, 40),
+      blockedIps: this.state.blockedIps ?? [],
+      watchedThreats: this.state.watchedThreats ?? [],
       automations: this.state.automations,
       automationRuns: this.state.automationRuns.slice(0, 40),
       localHostInfo: {
@@ -1282,6 +1363,592 @@ class HubStore {
     };
   }
 
+  // --- Security Agents, Attack Tracing & Firewall Rules ---
+
+  isIpBlocked(ip: string): boolean {
+    const clean = ip.replace('::ffff:', '').trim();
+    return (this.state.blockedIps ?? []).some((b) => b.ip === clean);
+  }
+
+  updateSecurityAgent(
+    agentId: string,
+    patch: { enabled?: boolean; mode?: 'enforce' | 'monitor' },
+  ): SecurityAgent | null {
+    const agents = this.state.securityAgents ?? [];
+    const agent = agents.find((a) => a.id === agentId);
+    if (!agent) return null;
+    if (typeof patch.enabled === 'boolean') {
+      agent.enabled = patch.enabled;
+      agent.status = patch.enabled ? 'active' : 'paused';
+    }
+    if (patch.mode === 'enforce' || patch.mode === 'monitor') {
+      agent.mode = patch.mode;
+    }
+    agent.lastScanAt = new Date().toISOString();
+    this.addSecurityEvent({
+      severity: 'info',
+      category: 'policy',
+      title: `Security Agent Updated: ${agent.name}`,
+      description: `Status ${agent.enabled ? 'enabled' : 'paused'}, mode set to ${agent.mode}.`,
+      actor: 'Administrator',
+    });
+    this.persist();
+    return agent;
+  }
+
+  blockIpAddress(ip: string, reason: string, traceId?: string): BlockedIpRule {
+    const cleanIp = ip.replace('::ffff:', '').trim() || '0.0.0.0';
+    const list = this.state.blockedIps ?? [];
+    let existing = list.find((b) => b.ip === cleanIp);
+    if (!existing) {
+      existing = {
+        ip: cleanIp,
+        reason: reason.trim() || 'Blocked by Connexis security policy',
+        blockedAt: new Date().toISOString(),
+        blockedBy: 'Zero-Trust Quarantine Enforcer',
+        traceId,
+      };
+      list.unshift(existing);
+      this.state.blockedIps = list;
+    }
+    if (traceId) {
+      const trc = (this.state.attackTraces ?? []).find((t) => t.id === traceId);
+      if (trc) trc.status = 'blocked';
+    }
+    // Remove matching dynamic probe socket if present
+    this.extraDynamicConnections = this.extraDynamicConnections.filter(
+      (c) => c.remoteAddress !== cleanIp && c.localAddress !== cleanIp,
+    );
+    const ztAgent = (this.state.securityAgents ?? []).find((a) => a.id === 'agent-zerotrust');
+    if (ztAgent) ztAgent.blockedCount += 1;
+
+    this.addSecurityEvent({
+      severity: 'critical',
+      category: 'intrusion',
+      title: `IP Address Blocked: ${cleanIp}`,
+      description: existing.reason,
+      sourceIp: cleanIp,
+      traceId,
+      actor: 'Zero-Trust Quarantine Enforcer',
+    });
+    this.persist();
+    return existing;
+  }
+
+  unblockIpAddress(ip: string): boolean {
+    const cleanIp = ip.replace('::ffff:', '').trim();
+    const list = this.state.blockedIps ?? [];
+    const idx = list.findIndex((b) => b.ip === cleanIp);
+    if (idx === -1) return false;
+    list.splice(idx, 1);
+    this.addSecurityEvent({
+      severity: 'info',
+      category: 'policy',
+      title: `IP Unblocked: ${cleanIp}`,
+      description: 'Firewall block rule removed by administrator.',
+      sourceIp: cleanIp,
+      actor: 'Administrator',
+    });
+    this.persist();
+    return true;
+  }
+
+  resolveAttackTrace(traceId: string, status: 'mitigated' | 'blocked'): AttackTrace | null {
+    const trc = (this.state.attackTraces ?? []).find((t) => t.id === traceId);
+    if (!trc) return null;
+    trc.status = status;
+    this.addSecurityEvent({
+      severity: 'info',
+      category: 'policy',
+      title: `Trace ${status === 'blocked' ? 'Blocked' : 'Mitigated'}: ${trc.attackType}`,
+      description: `Marked trace ${trc.id} (${trc.sourceIp} -> :${trc.targetPort}) as ${status}.`,
+      traceId: trc.id,
+      sourceIp: trc.sourceIp,
+      targetPort: trc.targetPort,
+      actor: 'Administrator',
+    });
+    this.persist();
+    return trc;
+  }
+
+  createTraceForConnection(input: {
+    connectionId?: string;
+    wirelessLinkId?: string;
+  }): AttackTrace | null {
+    const snap = this.getSnapshot();
+    const host = this.state.devices.find((d) => d.id === 'dev-hub-host') ?? this.state.devices[0];
+    if (!host) return null;
+
+    if (input.connectionId) {
+      const conn = snap.portConnections.find((c) => c.id === input.connectionId);
+      if (!conn) return null;
+      const targetDev = this.state.devices.find((d) => d.id === conn.deviceId) ?? host;
+      const sourceIp =
+        conn.remoteAddress !== '0.0.0.0' && conn.remoteAddress !== '::'
+          ? conn.remoteAddress
+          : conn.localAddress;
+      const trace = buildAttackTrace({
+        attackType: `Socket Path Trace (${conn.serviceLabel})`,
+        severity: conn.riskLevel === 'suspicious' ? 'critical' : conn.riskLevel === 'elevated' ? 'warning' : 'info',
+        sourceIp,
+        targetDevice: targetDev,
+        gatewayIp: this.state.settings.routerGatewayIp,
+        targetPort: conn.localPort,
+        protocol: conn.protocol.startsWith('UDP') ? 'UDP' : 'TCP',
+        interfaceType: conn.interfaceType === 'wireless' ? 'wireless' : 'ethernet',
+        agentId: 'agent-ports',
+        agentName: 'Port & Socket Watcher',
+        autoBlocked: false,
+        summary: `On-demand path trace for ${conn.protocol} ${conn.localAddress}:${conn.localPort} (${conn.state})${conn.riskReason ? ` — ${conn.riskReason}` : ''}.`,
+        evidence: [
+          `Local Socket: ${conn.localAddress}:${conn.localPort} (${conn.state})`,
+          `Remote Peer: ${conn.remoteAddress}:${conn.remotePort}`,
+          `Telemetry Source: ${conn.source.toUpperCase()} · Interface: ${conn.interfaceType}`,
+        ],
+      });
+      this.state.attackTraces = [trace, ...(this.state.attackTraces ?? [])].slice(0, 40);
+      this.persist();
+      return trace;
+    }
+
+    if (input.wirelessLinkId) {
+      const link = snap.wirelessLinks.find((w) => w.id === input.wirelessLinkId);
+      if (!link) return null;
+      const targetDev = this.state.devices.find((d) => d.id === link.deviceId) ?? host;
+      const trace = buildAttackTrace({
+        attackType: `Wireless Link Audit (${link.band})`,
+        severity: link.trustFlag === 'rogue_suspected' ? 'critical' : link.trustFlag === 'anomalous' ? 'warning' : 'info',
+        sourceIp: targetDev.ipAddress,
+        sourceMac: link.bssid,
+        targetDevice: targetDev,
+        gatewayIp: this.state.settings.routerGatewayIp,
+        targetPort: 5353,
+        protocol: '802.11',
+        interfaceType: link.band === 'Ethernet' ? 'ethernet' : 'wireless',
+        agentId: 'agent-wifi',
+        agentName: 'Wireless Guard (Wi-Fi IDS)',
+        autoBlocked: false,
+        summary: `Wireless inspection on ${link.deviceName} (${link.ssid}, ${link.encryption}, ${link.signalDbm ?? -50} dBm).`,
+        evidence: [
+          `SSID: ${link.ssid} · BSSID: ${link.bssid}`,
+          `Band: ${link.band}${link.channel ? ` · Channel ${link.channel}` : ''} · Rate ${link.txRateMbps} Mbps`,
+          `Encryption: ${link.encryption} · Trust: ${link.trustFlag}`,
+        ],
+      });
+      this.state.attackTraces = [trace, ...(this.state.attackTraces ?? [])].slice(0, 40);
+      this.persist();
+      return trace;
+    }
+
+    return null;
+  }
+
+  runSecurityAgentScan(): {
+    inspectedSockets: number;
+    inspectedWireless: number;
+    flaggedCount: number;
+    events: SecurityEvent[];
+  } {
+    const snap = this.getSnapshot();
+    const now = new Date().toISOString();
+    const agents = this.state.securityAgents ?? [];
+    const emitted: SecurityEvent[] = [];
+
+    const suspiciousPorts = snap.portConnections.filter((p) => p.riskLevel === 'suspicious');
+    const anomalousWifi = snap.wirelessLinks.filter((w) => w.trustFlag !== 'verified');
+
+    for (const agent of agents) {
+      if (!agent.enabled) continue;
+      agent.lastScanAt = now;
+      if (agent.role === 'port_watcher') {
+        agent.inspectedCount += snap.portConnections.length;
+        agent.status = suspiciousPorts.length > 0 ? 'alerting' : 'active';
+      } else if (agent.role === 'wireless_guard') {
+        agent.inspectedCount += snap.wirelessLinks.length;
+        agent.status = anomalousWifi.length > 0 ? 'alerting' : 'active';
+      } else {
+        agent.inspectedCount += snap.devices.length;
+      }
+    }
+
+    const evt = this.addSecurityEvent({
+      severity: suspiciousPorts.length > 0 || anomalousWifi.length > 0 ? 'warning' : 'info',
+      category: 'network_scan',
+      title: 'Security Agents Deep Inspection Finished',
+      description: `Inspected ${snap.portConnections.length} sockets/ports and ${snap.wirelessLinks.length} wireless/wired links (${suspiciousPorts.length} port alerts, ${anomalousWifi.length} wireless warnings).`,
+      actor: 'Security Agent Mesh',
+    });
+    emitted.push(evt);
+    this.persist();
+
+    return {
+      inspectedSockets: snap.portConnections.length,
+      inspectedWireless: snap.wirelessLinks.length,
+      flaggedCount: suspiciousPorts.length + anomalousWifi.length,
+      events: emitted,
+    };
+  }
+
+  simulateAttackProbe(
+    scenario: 'port_scan' | 'brute_force' | 'rogue_wifi' | 'exfiltration',
+  ): { trace: AttackTrace; event: SecurityEvent } {
+    const agents = this.state.securityAgents ?? [];
+    const host = this.state.devices.find((d) => d.id === 'dev-hub-host') ?? this.state.devices[0];
+    const wirelessTarget =
+      this.state.devices.find((d) => d.category === 'mobile') ??
+      this.state.devices.find((d) => d.os === 'macOS') ??
+      host;
+
+    let agentId = 'agent-ids';
+    let targetDevice = host;
+    let sourceIp = '203.0.113.47';
+    let sourceMac: string | undefined;
+    let targetPort = 22;
+    let protocol: AttackTrace['protocol'] = 'TCP';
+    let interfaceType: AttackTrace['interfaceType'] = 'ethernet';
+    let attackType = 'SYN Port Scan Probe';
+    let category: SecurityEvent['category'] = 'port_alert';
+    let evidence: string[] = [];
+    let summary = '';
+    let simTxKbps = 420;
+    let simRxKbps = 90;
+
+    if (scenario === 'port_scan') {
+      agentId = 'agent-ports';
+      targetDevice = host;
+      sourceIp = '198.51.100.84';
+      targetPort = 4444;
+      protocol = 'TCP';
+      interfaceType = 'ethernet';
+      attackType = 'SYN Port Sweep (Ports 22, 445, 4444)';
+      category = 'port_alert';
+      summary = `Defense drill: Rapid half-open SYN_RECV probe detected from ${sourceIp} targeting port ${targetPort} on ${host.name}.`;
+      evidence = [
+        `TCP SYN_RECV detected on ${host.ipAddress}:${targetPort} from ${sourceIp}:51942`,
+        'Matched risky listener signature (Port 4444)',
+        'Correlated across 3 sequential connection attempts within 800 ms',
+      ];
+    } else if (scenario === 'brute_force') {
+      agentId = 'agent-ids';
+      targetDevice = host;
+      sourceIp = '192.0.2.155';
+      targetPort = 3000;
+      protocol = 'HTTP';
+      interfaceType = 'ethernet';
+      attackType = 'Admin Passcode Brute-Force Probe';
+      category = 'intrusion';
+      summary = `Defense drill: Repeated unauthorized /api/auth/login attempts detected from ${sourceIp} targeting Connexis Hub.`;
+      evidence = [
+        `POST /api/auth/login -> 401 Unauthorized x6 from ${sourceIp}`,
+        'Triggered Intrusion & Brute-Force Sentinel threshold',
+        'No session token issued; credentials protected by scrypt',
+      ];
+    } else if (scenario === 'exfiltration') {
+      agentId = 'agent-ports';
+      targetDevice = this.state.devices.find((d) => d.os === 'NAS') ?? host;
+      sourceIp = '203.0.113.91';
+      targetPort = 8443;
+      protocol = 'TCP';
+      interfaceType = 'ethernet';
+      attackType = 'Suspicious Outbound Data Exfiltration';
+      category = 'port_alert';
+      simTxKbps = 7850;
+      simRxKbps = 140;
+      summary = `Defense drill: Sustained outbound egress spike (${simTxKbps.toLocaleString()} Kbps TX vs ${simRxKbps} Kbps RX) from ${targetDevice.name} to external endpoint ${sourceIp}:${targetPort}.`;
+      evidence = [
+        `Outbound TX rate 7,850 Kbps vs 140 Kbps RX (56:1 egress ratio) on TCP/${targetPort}`,
+        `External destination ${sourceIp} (Tokyo AS45102)`,
+        'Flagged by Port & Socket Watcher bandwidth anomaly detector',
+      ];
+    } else {
+      agentId = 'agent-wifi';
+      targetDevice = wirelessTarget;
+      sourceIp = '192.168.1.219';
+      sourceMac = 'DE:AD:BE:EF:42:91';
+      targetPort = 5353;
+      protocol = '802.11';
+      interfaceType = 'wireless';
+      attackType = 'Rogue Wireless Evil-Twin Probe';
+      category = 'wireless_alert';
+      summary = `Defense drill: Unrecognized BSSID ${sourceMac} attempted rogue wireless deauth & mDNS spoofing against ${wirelessTarget.name}.`;
+      evidence = [
+        `802.11 BSSID mismatch (${sourceMac} vs Mesh AP 7C:10:C9:A8:41:02)`,
+        `Channel 149 (5 GHz) spike -39 dBm near ${wirelessTarget.name}`,
+        'Wireless Guard flagged anomalous association frame',
+      ];
+    }
+
+    const agent = agents.find((a) => a.id === agentId) ?? agents[0];
+    // For exfiltration drill keep socket live unless agent blocks; if auto-blocked we still surface trace on globe!
+    const autoBlocked = Boolean(agent?.enabled && agent?.mode === 'enforce' && scenario !== 'exfiltration');
+    if (agent) {
+      agent.inspectedCount += 1;
+      agent.lastScanAt = new Date().toISOString();
+      if (autoBlocked) {
+        agent.blockedCount += 1;
+        agent.status = 'active';
+      } else {
+        agent.status = 'alerting';
+      }
+    }
+
+    const trace = buildAttackTrace({
+      attackType,
+      severity: 'critical',
+      sourceIp,
+      sourceMac,
+      targetDevice,
+      gatewayIp: this.state.settings.routerGatewayIp,
+      targetPort,
+      protocol,
+      interfaceType,
+      agentId: agent?.id ?? agentId,
+      agentName: agent?.name ?? 'Security Agent',
+      autoBlocked,
+      summary,
+      evidence,
+    });
+
+    this.state.attackTraces = [trace, ...(this.state.attackTraces ?? [])].slice(0, 40);
+
+    if (autoBlocked) {
+      const list = this.state.blockedIps ?? [];
+      if (!list.some((b) => b.ip === sourceIp)) {
+        list.unshift({
+          ip: sourceIp,
+          reason: `Auto-blocked by ${agent?.name ?? 'Agent'}: ${attackType}`,
+          blockedAt: new Date().toISOString(),
+          blockedBy: agent?.name ?? 'Security Agent',
+          traceId: trace.id,
+        });
+        this.state.blockedIps = list;
+      }
+    } else {
+      const traffic = classifyPortTrafficIntensity({
+        txKbps: simTxKbps,
+        rxKbps: simRxKbps,
+        remoteAddress: sourceIp,
+        riskLevel: 'suspicious',
+        localPort: targetPort,
+        state: scenario === 'exfiltration' ? 'ESTABLISHED' : 'SYN_RECV',
+      });
+      this.extraDynamicConnections.unshift({
+        id: `probe-${trace.id}`,
+        protocol: protocol === '802.11' ? 'UDP' : 'TCP',
+        localAddress: targetDevice.ipAddress,
+        localPort: targetPort,
+        remoteAddress: sourceIp,
+        remotePort: 51942,
+        state: scenario === 'exfiltration' ? 'ESTABLISHED' : 'SYN_RECV',
+        deviceId: targetDevice.id,
+        deviceName: targetDevice.name,
+        interfaceType,
+        serviceLabel: attackType,
+        riskLevel: 'suspicious',
+        riskReason: summary,
+        txKbps: traffic.txKbps,
+        rxKbps: traffic.rxKbps,
+        bandwidthIntensity: traffic.bandwidthIntensity,
+        trafficAnomaly: traffic.trafficAnomaly,
+        anomalyReason: traffic.anomalyReason,
+        source: 'host',
+      });
+      if (this.extraDynamicConnections.length > 15) {
+        this.extraDynamicConnections.length = 15;
+      }
+    }
+
+    // Check if sourceIp is on the user's Threat Watchlist
+    const watched = (this.state.watchedThreats ?? []).find((w) => w.ipAddress === sourceIp);
+    if (watched) {
+      watched.hitCount += 1;
+      watched.lastSeenAt = new Date().toISOString();
+      if (!watched.linkedTraceIds.includes(trace.id)) {
+        watched.linkedTraceIds.unshift(trace.id);
+      }
+      if (watched.autoAlertOnActivity) {
+        watched.status = 'escalated';
+      }
+    }
+
+    const event = this.addSecurityEvent({
+      severity: 'critical',
+      category,
+      title: autoBlocked ? `Blocked: ${attackType}` : `Threat Detected: ${attackType}`,
+      description: summary,
+      deviceId: targetDevice.id,
+      actor: agent?.name ?? 'Security Agent',
+      traceId: trace.id,
+      sourceIp,
+      targetPort,
+    });
+
+    this.persist();
+    return { trace, event };
+  }
+
+  upsertWatchedThreat(input: {
+    ipAddress: string;
+    label?: string;
+    notes?: string;
+    traceId?: string;
+    autoAlertOnActivity?: boolean;
+  }): WatchedThreat {
+    const cleanIp = input.ipAddress.replace('::ffff:', '').trim();
+    const list = this.state.watchedThreats ?? [];
+    const existing = list.find((w) => w.ipAddress === cleanIp);
+    const now = new Date().toISOString();
+    const isBlocked = this.isIpBlocked(cleanIp);
+
+    if (existing) {
+      if (input.label?.trim()) existing.label = input.label.trim().slice(0, 80);
+      if (typeof input.notes === 'string') existing.notes = input.notes.slice(0, 500);
+      if (typeof input.autoAlertOnActivity === 'boolean') {
+        existing.autoAlertOnActivity = input.autoAlertOnActivity;
+      }
+      if (input.traceId && !existing.linkedTraceIds.includes(input.traceId)) {
+        existing.linkedTraceIds.unshift(input.traceId);
+      }
+      existing.lastSeenAt = now;
+      existing.status = isBlocked ? 'blocked' : existing.status;
+      this.persist();
+      return existing;
+    }
+
+    const geo = resolveIpGeoLocation(cleanIp);
+    const created: WatchedThreat = {
+      id: `watch-${crypto.randomUUID().slice(0, 8)}`,
+      ipAddress: cleanIp,
+      label: input.label?.trim().slice(0, 80) || `${geo.city} Endpoint (${cleanIp})`,
+      city: geo.city,
+      country: geo.country,
+      asn: geo.asn,
+      lat: geo.lat,
+      lon: geo.lon,
+      status: isBlocked ? 'blocked' : 'watching',
+      autoAlertOnActivity: input.autoAlertOnActivity ?? true,
+      hitCount: 1,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      linkedTraceIds: input.traceId ? [input.traceId] : [],
+      notes: input.notes?.trim().slice(0, 500) || '',
+    };
+    list.unshift(created);
+    this.state.watchedThreats = list.slice(0, 50);
+    this.addSecurityEvent({
+      severity: 'info',
+      category: 'policy',
+      title: `Keeping Tabs On ${cleanIp}`,
+      description: `Added ${created.label} (${geo.city}, ${geo.country}) to Threat Watchlist.`,
+      sourceIp: cleanIp,
+      traceId: input.traceId,
+      actor: 'Administrator',
+    });
+    this.persist();
+    return created;
+  }
+
+  updateWatchedThreat(
+    id: string,
+    patch: Partial<Pick<WatchedThreat, 'label' | 'notes' | 'status' | 'autoAlertOnActivity'>>,
+  ): WatchedThreat | null {
+    const list = this.state.watchedThreats ?? [];
+    const item = list.find((w) => w.id === id);
+    if (!item) return null;
+    if (typeof patch.label === 'string' && patch.label.trim()) {
+      item.label = patch.label.trim().slice(0, 80);
+    }
+    if (typeof patch.notes === 'string') {
+      item.notes = patch.notes.slice(0, 500);
+    }
+    if (patch.status === 'watching' || patch.status === 'escalated' || patch.status === 'blocked') {
+      item.status = patch.status;
+    }
+    if (typeof patch.autoAlertOnActivity === 'boolean') {
+      item.autoAlertOnActivity = patch.autoAlertOnActivity;
+    }
+    this.persist();
+    return item;
+  }
+
+  removeWatchedThreat(id: string): boolean {
+    const list = this.state.watchedThreats ?? [];
+    const idx = list.findIndex((w) => w.id === id);
+    if (idx === -1) return false;
+    list.splice(idx, 1);
+    this.persist();
+    return true;
+  }
+
+  checkWatchedThreat(id: string): {
+    threat: WatchedThreat;
+    activeConnections: number;
+    blocked: boolean;
+  } | null {
+    const list = this.state.watchedThreats ?? [];
+    const item = list.find((w) => w.id === id);
+    if (!item) return null;
+    const snap = this.getSnapshot();
+    const matchingConns = snap.portConnections.filter(
+      (c) => c.remoteAddress === item.ipAddress || c.localAddress === item.ipAddress,
+    );
+    const blocked = this.isIpBlocked(item.ipAddress);
+    item.lastSeenAt = new Date().toISOString();
+    if (matchingConns.length > 0) {
+      item.hitCount += matchingConns.length;
+      if (item.autoAlertOnActivity) {
+        item.status = blocked ? 'blocked' : 'escalated';
+        this.addSecurityEvent({
+          severity: 'warning',
+          category: 'intrusion',
+          title: `Watched Endpoint Active: ${item.ipAddress}`,
+          description: `${matchingConns.length} active socket(s) matched watched origin ${item.city}, ${item.country}.`,
+          sourceIp: item.ipAddress,
+          targetPort: matchingConns[0]?.localPort,
+          actor: 'Threat Watchlist',
+        });
+      }
+    } else if (blocked) {
+      item.status = 'blocked';
+    }
+    this.persist();
+    return {
+      threat: item,
+      activeConnections: matchingConns.length,
+      blocked,
+    };
+  }
+
+  recordCompanionTelemetry(
+    deviceId: string,
+    payload: { ports?: PortConnection[]; wireless?: WirelessLink },
+  ): void {
+    if (Array.isArray(payload.ports)) {
+      const normalized = payload.ports.slice(0, 30).map((p) => {
+        const traffic = classifyPortTrafficIntensity({
+          txKbps: p.txKbps ?? 45,
+          rxKbps: p.rxKbps ?? 85,
+          remoteAddress: p.remoteAddress || '0.0.0.0',
+          riskLevel: p.riskLevel ?? 'safe',
+          localPort: p.localPort ?? 0,
+          state: p.state ?? 'LISTEN',
+        });
+        return {
+          ...p,
+          txKbps: traffic.txKbps,
+          rxKbps: traffic.rxKbps,
+          bandwidthIntensity: traffic.bandwidthIntensity,
+          trafficAnomaly: traffic.trafficAnomaly,
+          anomalyReason: traffic.anomalyReason,
+        };
+      });
+      this.companionPorts.set(deviceId, normalized);
+    }
+    if (payload.wireless) {
+      this.companionWireless.set(deviceId, payload.wireless);
+    }
+  }
+
   addSecurityEvent(input: Omit<SecurityEvent, 'id' | 'timestamp'>): SecurityEvent {
     const evt: SecurityEvent = {
       id: `sec-${crypto.randomUUID().slice(0, 8)}`,
@@ -1292,8 +1959,10 @@ class HubStore {
     if (this.state.securityEvents.length > 200) {
       this.state.securityEvents.length = 200;
     }
+    this.onSecurityAlert?.(evt);
     return evt;
   }
 }
 
 export const hubStore = new HubStore();
+
