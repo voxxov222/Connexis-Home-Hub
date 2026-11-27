@@ -14,6 +14,7 @@ import { MediaSharingView } from './components/views/MediaSharingView.tsx';
 import { MyDevicesView } from './components/views/MyDevicesView.tsx';
 import { NetworkMapView } from './components/views/NetworkMapView.tsx';
 import { RemoteControlView } from './components/views/RemoteControlView.tsx';
+import { RemoteDevicesView } from './components/views/RemoteDevicesView.tsx';
 import { SecurityCenterView, type SecuritySubTab } from './components/views/SecurityCenterView.tsx';
 import { SettingsView } from './components/views/SettingsView.tsx';
 import { shouldShowNotificationToast } from './lib/networkLogic.ts';
@@ -105,6 +106,7 @@ export default function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [activeFolderId, setActiveFolderId] = useState<string>('fld-home');
   const [remoteTargetId, setRemoteTargetId] = useState<string | null>(null);
+  const [remoteFilesTargetId, setRemoteFilesTargetId] = useState<string | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
@@ -430,6 +432,17 @@ export default function App() {
             />
           )}
 
+          {activeSection === 'remote-files' && (
+            <RemoteDevicesView
+              snapshot={snapshot}
+              initialDeviceId={remoteFilesTargetId}
+              authHeaders={authHeaders}
+              onRefreshState={fetchState}
+              onRequireAuth={() => setAuthModalOpen(true)}
+              onOpenConnect={() => setConnectOpen(true)}
+            />
+          )}
+
           {activeSection === 'map' && (
             <NetworkMapView
               snapshot={snapshot}
@@ -525,6 +538,11 @@ export default function App() {
           setRemoteTargetId(dev.id);
           setSelectedDeviceId(null);
           setActiveSection('remote');
+        }}
+        onBrowseFiles={(dev) => {
+          setRemoteFilesTargetId(dev.id);
+          setSelectedDeviceId(null);
+          setActiveSection('remote-files');
         }}
         onOpenFolder={(folderId) => {
           setActiveFolderId(folderId);

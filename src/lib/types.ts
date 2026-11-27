@@ -18,6 +18,44 @@ export type TrustState = 'trusted' | 'pending' | 'quarantined';
 
 export type ConnectionQuality = 'excellent' | 'good' | 'fair' | 'offline';
 
+export type RemoteCategoryId =
+  | 'internal'
+  | 'sd'
+  | 'music'
+  | 'pictures'
+  | 'videos'
+  | 'downloads'
+  | 'documents';
+
+export interface RemoteStorageVolume {
+  id: string;
+  label: string;
+  kind: 'internal' | 'sd' | 'system';
+  totalBytes: number | null;
+  usedBytes: number | null;
+  mounted: boolean;
+}
+
+export interface RemoteFileEntry {
+  id: string;
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
+  sizeBytes: number;
+  mimeType: string;
+  modifiedAt: string;
+  volumeId: string;
+  category: RemoteCategoryId;
+  itemCount?: number;
+  thumbnailUrl?: string;
+}
+
+export interface DevicePermissionsStatus {
+  filesystem: 'granted' | 'prompt' | 'denied';
+  media: 'granted' | 'prompt' | 'denied';
+  wallpaper: 'granted' | 'prompt' | 'denied';
+}
+
 export interface NetworkDevice {
   id: string;
   name: string;
@@ -43,6 +81,17 @@ export interface NetworkDevice {
   isDemo: boolean;
   lastSeenAt: string;
   sharedFolderIds: string[];
+  deviceModel?: string | null;
+  osVersion?: string | null;
+  memoryTotalBytes?: number | null;
+  memoryAvailableBytes?: number | null;
+  batteryLevel?: number | null;
+  batteryCharging?: boolean | null;
+  wallpaperUrl?: string | null;
+  devicePermissions?: DevicePermissionsStatus;
+  storageVolumes?: RemoteStorageVolume[];
+  autoSync?: boolean;
+  notifyOnTransfer?: boolean;
 }
 
 export interface SharedFolder {
@@ -89,6 +138,7 @@ export interface FileTransfer {
   direction: 'upload' | 'download' | 'p2p';
   startedAt: string;
   completedAt?: string;
+  speedBytesPerSec?: number;
 }
 
 export interface RemotePermissions {

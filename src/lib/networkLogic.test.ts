@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assessNetworkSecurity,
+  buildPortHeatmapModel,
   calculateStorageSummary,
   canDeviceAccessFolder,
   classifyConnectionQuality,
@@ -9,18 +10,25 @@ import {
   classifyPortTrafficIntensity,
   detectMediaKind,
   evaluateAutomationRules,
+  filterAndSortRemoteEntries,
   formatBytes,
+  formatTransferSpeed,
+  getParentRemotePath,
   isValidLocalIpOrHostname,
   mapProcNetTcpState,
+  normalizeRemotePath,
   parseProcNetHexAddress,
   resolveIpGeoLocation,
   sanitizeFileName,
   shouldShowNotificationToast,
+  summarizeRemoteSelection,
 } from './networkLogic.ts';
 import type {
   AutomationRule,
   NetworkDevice,
   NotificationPreferences,
+  PortConnection,
+  RemoteFileEntry,
   RemoteSession,
   SecurityEvent,
   SharedFile,
@@ -293,5 +301,192 @@ test('classifyPortTrafficIntensity detects exfiltration and unusual traffic spik
   });
   assert.equal(normal.trafficAnomaly, 'normal');
 });
+
+test('buildPortHeatmapModel groups duplicate sockets and prioritizes suspicious spikes', () => {
+  const sampleConns: PortConnection[] = [
+    {
+      id: 'c1',
+      protocol: 'TCP',
+      localAddress: '127.0.0.1',
+      localPort: 3000,
+      remoteAddress: '127.0.0.1',
+      remotePort: 51001,
+      state: 'ESTABLISHED',
+      deviceId: 'dev-hub',
+      deviceName: 'Connexis Hub',
+      interfaceType: 'loopback',
+      serviceLabel: 'Connexis Hub',
+      riskLevel: 'safe',
+      txKbps: 120,
+      rxKbps: 200,
+      bandwidthIntensity: 24,
+      trafficAnomaly: 'normal',
+      source: 'host',
+    },
+    {
+      id: 'c2',
+      protocol: 'TCP',
+      localAddress: '127.0.0.1',
+      localPort: 3000,
+      remoteAddress: '127.0.0.1',
+      remotePort: 51002,
+      state: 'ESTABLISHED',
+      deviceId: 'dev-hub',
+      deviceName: 'Connexis Hub',
+      interfaceType: 'loopback',
+      serviceLabel: 'Connexis Hub',
+      riskLevel: 'safe',
+      txKbps: 80,
+      rxKbps: 100,
+      bandwidthIntensity: 20,
+      trafficAnomaly: 'normal',
+      source: 'host',
+    },
+    {
+      id: 'c3',
+      protocol: 'TCP',
+      localAddress: '192.168.1.50',
+      localPort: 8443,
+      remoteAddress: '203.0.113.91',
+      remotePort: 51920,
+      state: 'ESTABLISHED',
+      deviceId: 'dev-nas',
+      deviceName: 'Vault NAS',
+      interfaceType: 'ethernet',
+      serviceLabel: 'Exfil Channel',
+      riskLevel: 'suspicious',
+      txKbps: 7850,
+      rxKbps: 140,
+      bandwidthIntensity: 96,
+      trafficAnomaly: 'exfiltration_suspected',
+      source: 'demo',
+    },
+    {
+      id: 'c4',
+      protocol: 'TCP',
+      localAddress: '192.168.1.14',
+      localPort: 3389,
+      remoteAddress: '169.254.8.1',
+      remotePort: 60120,
+      state: 'ESTABLISHED',
+      deviceId: 'dev-win',
+      deviceName: 'Studio Desktop',
+      interfaceType: 'ethernet',
+      serviceLabel: 'RDP Stream',
+      riskLevel: 'safe',
+      txKbps: 2100,
+      rxKbps: 5200,
+      bandwidthIntensity: 88,
+      trafficAnomaly: 'spike',
+      source: 'demo',
+    },
+  ];
+
+  const all = buildPortHeatmapModel(sampleConns);
+  assert.equal(all.length, 3);
+  assert.equal(all[0].riskTier, 'critical');
+  assert.equal(all[0].localPort, 8443);
+  assert.equal(all[1].riskTier, 'warning');
+  assert.equal(all[2].socketCount, 2);
+  assert.equal(all[2].totalKbps, 500);
+
+  const criticalOnly = buildPortHeatmapModel(sampleConns, { riskFilter: 'critical_only' });
+  assert.equal(criticalOnly.length, 1);
+  assert.equal(criticalOnly[0].sourceIp, '203.0.113.91');
+});
+
+test('normalizeRemotePath and getParentRemotePath enforce safe POSIX traversal rules', () => {
+  assert.deepEqual(normalizeRemotePath('/DCIM//Camera/'), {
+    valid: true,
+    path: '/DCIM/Camera',
+    segments: ['DCIM', 'Camera'],
+  });
+  assert.equal(normalizeRemotePath('/DCIM/../../etc/passwd').valid, false);
+  assert.equal(normalizeRemotePath('/foo/\0bar').valid, false);
+  assert.equal(getParentRemotePath('/DCIM/Camera'), '/DCIM');
+  assert.equal(getParentRemotePath('/DCIM'), '/');
+});
+
+test('filterAndSortRemoteEntries sorts folders before files and filters by path and query', () => {
+  const entries: RemoteFileEntry[] = [
+    {
+      id: 'f1',
+      name: 'IMG_20261127_0930.jpg',
+      path: '/DCIM/Camera/IMG_20261127_0930.jpg',
+      kind: 'file',
+      sizeBytes: 12_400_000,
+      mimeType: 'image/jpeg',
+      modifiedAt: '2026-11-27T09:30:00Z',
+      volumeId: 'internal',
+      category: 'pictures',
+    },
+    {
+      id: 'd1',
+      name: 'RAW',
+      path: '/DCIM/Camera/RAW',
+      kind: 'folder',
+      sizeBytes: 42_000_000,
+      mimeType: 'inode/directory',
+      modifiedAt: '2026-11-27T09:00:00Z',
+      volumeId: 'internal',
+      category: 'pictures',
+    },
+    {
+      id: 'f2',
+      name: 'song.mp3',
+      path: '/Music/song.mp3',
+      kind: 'file',
+      sizeBytes: 5_200_000,
+      mimeType: 'audio/mpeg',
+      modifiedAt: '2026-11-27T08:00:00Z',
+      volumeId: 'internal',
+      category: 'music',
+    },
+  ];
+
+  const cam = filterAndSortRemoteEntries(entries, { folderPath: '/DCIM/Camera', volumeId: 'internal' });
+  assert.equal(cam.length, 2);
+  assert.equal(cam[0].kind, 'folder');
+  assert.equal(cam[1].name, 'IMG_20261127_0930.jpg');
+
+  const searched = filterAndSortRemoteEntries(entries, { query: 'song' });
+  assert.equal(searched.length, 1);
+  assert.equal(searched[0].id, 'f2');
+});
+
+test('summarizeRemoteSelection and formatTransferSpeed summarize selected items accurately', () => {
+  const entries: RemoteFileEntry[] = [
+    {
+      id: 'a',
+      name: 'Camera',
+      path: '/DCIM/Camera',
+      kind: 'folder',
+      sizeBytes: 124_000_000,
+      mimeType: 'inode/directory',
+      modifiedAt: '2026-11-27T09:00:00Z',
+      volumeId: 'internal',
+      category: 'pictures',
+    },
+    {
+      id: 'b',
+      name: 'photo.jpg',
+      path: '/DCIM/Camera/photo.jpg',
+      kind: 'file',
+      sizeBytes: 12_500_000,
+      mimeType: 'image/jpeg',
+      modifiedAt: '2026-11-27T09:10:00Z',
+      volumeId: 'internal',
+      category: 'pictures',
+    },
+  ];
+  const sum = summarizeRemoteSelection(entries, ['a', 'b']);
+  assert.equal(sum.count, 2);
+  assert.equal(sum.folderCount, 1);
+  assert.equal(sum.fileCount, 1);
+  assert.equal(sum.totalBytes, 136_500_000);
+  assert.equal(formatTransferSpeed(0), '0 B/s');
+  assert.equal(formatTransferSpeed(2_097_152), '2.0 MB/s');
+});
+
 
 

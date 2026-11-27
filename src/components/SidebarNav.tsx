@@ -9,6 +9,7 @@ import {
   Network,
   Settings,
   Shield,
+  Smartphone,
   Workflow,
   X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { useState } from 'react';
 export type NavSection =
   | 'home'
   | 'devices'
+  | 'remote-files'
   | 'map'
   | 'files'
   | 'remote'
@@ -33,6 +35,7 @@ export const NAV_ITEMS: Array<{
 }> = [
   { id: 'home', label: 'Home Dashboard', icon: Home },
   { id: 'devices', label: 'My Devices', icon: Laptop },
+  { id: 'remote-files', label: 'Remote Devices', icon: Smartphone },
   { id: 'map', label: 'Network Map', icon: Network },
   { id: 'files', label: 'File Sharing', icon: FolderKanban },
   { id: 'remote', label: 'Remote Control', icon: MonitorPlay },

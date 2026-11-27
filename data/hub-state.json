@@ -271,9 +271,81 @@
       ],
       "accessLevel": "read-write",
       "createdAt": "2026-11-27T13:36:54.436Z"
+    },
+    {
+      "id": "fld-804061a1",
+      "name": "project hub",
+      "description": "hub",
+      "ownerDeviceId": "dev-hub-host",
+      "allowedDeviceIds": [
+        "dev-hub-host",
+        "dev-demo-win11",
+        "dev-demo-mac",
+        "dev-demo-android",
+        "dev-demo-nas",
+        "dev-demo-guest",
+        "dev-a8063773"
+      ],
+      "accessLevel": "read-write",
+      "createdAt": "2026-11-27T14:43:43.526Z"
     }
   ],
   "files": [
+    {
+      "id": "file-37b32584",
+      "folderId": "fld-home",
+      "name": "VID_20261127_0910.mp4",
+      "mimeType": "video/mp4",
+      "sizeBytes": 95,
+      "uploadedByDeviceId": "dev-demo-android",
+      "storageKey": "1795793995194-VID_20261127_0910.mp4",
+      "createdAt": "2026-11-27T15:39:55.194Z",
+      "mediaType": "video"
+    },
+    {
+      "id": "file-d688df8a",
+      "folderId": "fld-home",
+      "name": "IMG_20261127_0930.jpg",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 94,
+      "uploadedByDeviceId": "dev-demo-android",
+      "storageKey": "1795793995183-IMG_20261127_0930.jpg",
+      "createdAt": "2026-11-27T15:39:55.183Z",
+      "mediaType": "image"
+    },
+    {
+      "id": "file-bb409826",
+      "folderId": "fld-home",
+      "name": "IMG_20261127_0925.jpg",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 93,
+      "uploadedByDeviceId": "dev-demo-android",
+      "storageKey": "1795793995171-IMG_20261127_0925.jpg",
+      "createdAt": "2026-11-27T15:39:55.171Z",
+      "mediaType": "image"
+    },
+    {
+      "id": "file-889b8b18",
+      "folderId": "fld-home",
+      "name": "IMG_20261127_0905.jpg",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 93,
+      "uploadedByDeviceId": "dev-demo-android",
+      "storageKey": "1795793995161-IMG_20261127_0905.jpg",
+      "createdAt": "2026-11-27T15:39:55.162Z",
+      "mediaType": "image"
+    },
+    {
+      "id": "file-f2f97876",
+      "folderId": "fld-804061a1",
+      "name": "1_3J5lTj03j5RiyxHQmR6IYg.png",
+      "mimeType": "image/png",
+      "sizeBytes": 1308074,
+      "uploadedByDeviceId": "dev-hub-host",
+      "storageKey": "1795790686360-1_3J5lTj03j5RiyxHQmR6IYg.png",
+      "createdAt": "2026-11-27T14:44:46.362Z",
+      "mediaType": "image"
+    },
     {
       "id": "file-72ef6884",
       "folderId": "fld-360a7833",
@@ -320,6 +392,153 @@
     }
   ],
   "transfers": [
+    {
+      "id": "xfer-60dcba9a",
+      "fileName": "VID_20261127_0910.mp4",
+      "sizeBytes": 95,
+      "bytesTransferred": 95,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:55.194Z",
+      "completedAt": "2026-11-27T15:39:55.194Z"
+    },
+    {
+      "id": "xfer-98d276ee",
+      "fileName": "IMG_20261127_0930.jpg",
+      "sizeBytes": 94,
+      "bytesTransferred": 94,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:55.183Z",
+      "completedAt": "2026-11-27T15:39:55.183Z"
+    },
+    {
+      "id": "xfer-fae65107",
+      "fileName": "IMG_20261127_0925.jpg",
+      "sizeBytes": 93,
+      "bytesTransferred": 93,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:55.171Z",
+      "completedAt": "2026-11-27T15:39:55.171Z"
+    },
+    {
+      "id": "xfer-8ba6c6dc",
+      "fileName": "IMG_20261127_0905.jpg",
+      "sizeBytes": 93,
+      "bytesTransferred": 93,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:55.162Z",
+      "completedAt": "2026-11-27T15:39:55.162Z"
+    },
+    {
+      "id": "xfer-e6a02167",
+      "fileName": "VID_20261127_0910.mp4",
+      "sizeBytes": 142000000,
+      "bytesTransferred": 142000000,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:54.752Z",
+      "completedAt": "2026-11-27T15:39:55.668Z",
+      "speedBytesPerSec": 14371274
+    },
+    {
+      "id": "xfer-5fc01743",
+      "fileName": "IMG_20261127_0930.jpg",
+      "sizeBytes": 12400000,
+      "bytesTransferred": 12400000,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:54.735Z",
+      "completedAt": "2026-11-27T15:39:55.659Z",
+      "speedBytesPerSec": 9983166
+    },
+    {
+      "id": "xfer-20581715",
+      "fileName": "IMG_20261127_0925.jpg",
+      "sizeBytes": 8700000,
+      "bytesTransferred": 8700000,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:54.735Z",
+      "completedAt": "2026-11-27T15:39:55.651Z",
+      "speedBytesPerSec": 8494896
+    },
+    {
+      "id": "xfer-ea86ab20",
+      "fileName": "IMG_20261127_0905.jpg",
+      "sizeBytes": 6100000,
+      "bytesTransferred": 6100000,
+      "sourceDeviceId": "dev-demo-android",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-home",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T15:39:54.733Z",
+      "completedAt": "2026-11-27T15:39:55.609Z",
+      "speedBytesPerSec": 16073106
+    },
+    {
+      "id": "xfer-b9dde187",
+      "fileName": "1_3J5lTj03j5RiyxHQmR6IYg.png",
+      "sizeBytes": 1308074,
+      "bytesTransferred": 1308074,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-804061a1",
+      "status": "completed",
+      "direction": "p2p",
+      "startedAt": "2026-11-27T14:44:57.878Z",
+      "completedAt": "2026-11-27T14:44:57.878Z"
+    },
+    {
+      "id": "xfer-9dd340ed",
+      "fileName": "1_3J5lTj03j5RiyxHQmR6IYg.png",
+      "sizeBytes": 1308074,
+      "bytesTransferred": 1308074,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-804061a1",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T14:44:46.362Z",
+      "completedAt": "2026-11-27T14:44:46.362Z"
+    },
+    {
+      "id": "xfer-1cfa7fc7",
+      "fileName": "1_3J5lTj03j5RiyxHQmR6IYg.png",
+      "sizeBytes": 1308074,
+      "bytesTransferred": 1308074,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-804061a1",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T14:44:15.011Z",
+      "completedAt": "2026-11-27T14:44:46.363Z"
+    },
     {
       "id": "xfer-814f322d",
       "fileName": "vca-card-rayquaza-ex.gif",
@@ -375,6 +594,22 @@
   ],
   "remoteSessions": [
     {
+      "id": "rem-63588ca8",
+      "targetDeviceId": "dev-demo-win11",
+      "requesterName": "Hub Administrator",
+      "status": "active",
+      "permissions": {
+        "viewScreen": true,
+        "controlInput": true,
+        "clipboardSync": true,
+        "fileAccess": true,
+        "powerActions": true
+      },
+      "startedAt": "2026-11-27T14:45:16.814Z",
+      "lastActivityAt": "2026-11-27T14:45:16.814Z",
+      "authorizedAt": "2026-11-27T14:45:16.814Z"
+    },
+    {
       "id": "rem-8849f6c5",
       "targetDeviceId": "dev-hub-host",
       "requesterName": "Hub Administrator",
@@ -393,6 +628,78 @@
     }
   ],
   "securityEvents": [
+    {
+      "id": "sec-778f6b6b",
+      "timestamp": "2026-11-27T14:48:34.312Z",
+      "severity": "critical",
+      "category": "port_alert",
+      "title": "Threat Detected: Suspicious Outbound Data Exfiltration",
+      "description": "Defense drill: Sustained outbound egress spike (7,850 Kbps TX vs 140 Kbps RX) from Vault NAS 4-Bay (Demo) to external endpoint 203.0.113.91:8443.",
+      "deviceId": "dev-demo-nas",
+      "actor": "Port & Socket Watcher",
+      "traceId": "trc-5c99fdd2",
+      "sourceIp": "203.0.113.91",
+      "targetPort": 8443
+    },
+    {
+      "id": "sec-ec0a2fb1",
+      "timestamp": "2026-11-27T14:47:26.698Z",
+      "severity": "critical",
+      "category": "port_alert",
+      "title": "Threat Detected: Suspicious Outbound Data Exfiltration",
+      "description": "Defense drill: Sustained outbound egress spike (7,850 Kbps TX vs 140 Kbps RX) from Vault NAS 4-Bay (Demo) to external endpoint 203.0.113.91:8443.",
+      "deviceId": "dev-demo-nas",
+      "actor": "Port & Socket Watcher",
+      "traceId": "trc-424bc738",
+      "sourceIp": "203.0.113.91",
+      "targetPort": 8443
+    },
+    {
+      "id": "sec-e9c859a1",
+      "timestamp": "2026-11-27T14:46:24.420Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Desktop Companion Agent (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-95958ed7",
+      "timestamp": "2026-11-27T14:45:16.814Z",
+      "severity": "info",
+      "category": "remote_access",
+      "title": "Remote Session Started",
+      "description": "Hub Administrator requested remote access to Studio Desktop (Demo).",
+      "deviceId": "dev-demo-win11",
+      "actor": "Hub Administrator"
+    },
+    {
+      "id": "sec-5cd1e3ab",
+      "timestamp": "2026-11-27T14:44:30.878Z",
+      "severity": "info",
+      "category": "file_share",
+      "title": "Folder Permissions Updated: project hub",
+      "description": "Updated to read-write for 7 devices.",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-2e584650",
+      "timestamp": "2026-11-27T14:44:30.872Z",
+      "severity": "info",
+      "category": "file_share",
+      "title": "Folder Permissions Updated: project hub",
+      "description": "Updated to read-write for 7 devices.",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-b381e227",
+      "timestamp": "2026-11-27T14:43:43.526Z",
+      "severity": "info",
+      "category": "file_share",
+      "title": "Shared Folder Created: project hub",
+      "description": "Access level read-write, 7 authorized devices.",
+      "actor": "Administrator"
+    },
     {
       "id": "sec-95e1882c",
       "timestamp": "2026-11-27T14:41:13.426Z",
@@ -648,8 +955,8 @@
       "actionType": "backup_nas",
       "targetDeviceId": "dev-demo-nas",
       "targetFolderId": "fld-backups",
-      "runCount": 2,
-      "lastRunAt": "2026-11-27T13:37:28.472Z"
+      "runCount": 7,
+      "lastRunAt": "2026-11-27T15:39:55.194Z"
     },
     {
       "id": "auto-2",
@@ -663,6 +970,46 @@
     }
   ],
   "automationRuns": [
+    {
+      "id": "run-a3fc45c0",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Triggered automatically on file uploaded.",
+      "executedAt": "2026-11-27T15:39:55.194Z"
+    },
+    {
+      "id": "run-a31bd328",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Triggered automatically on file uploaded.",
+      "executedAt": "2026-11-27T15:39:55.183Z"
+    },
+    {
+      "id": "run-495ada82",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Triggered automatically on file uploaded.",
+      "executedAt": "2026-11-27T15:39:55.172Z"
+    },
+    {
+      "id": "run-84127bb5",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Triggered automatically on file uploaded.",
+      "executedAt": "2026-11-27T15:39:55.163Z"
+    },
+    {
+      "id": "run-68daadd6",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Triggered automatically on file uploaded.",
+      "executedAt": "2026-11-27T14:44:46.363Z"
+    },
     {
       "id": "run-dd58d444",
       "ruleId": "auto-1",
@@ -683,27 +1030,7 @@
   "deviceCredentials": {
     "dev-a8063773": "a68dbc9fc0612299cf71aeffceb474c325de93070b22fef1"
   },
-  "enrollmentTokens": [
-    {
-      "token": "19bb80ad3883a0db3ff9253d50e1b169",
-      "shortCode": "973329",
-      "createdAt": 1795790104824,
-      "expiresAt": 1795791004824,
-      "deviceNameHint": "Personal Device",
-      "consumed": false
-    },
-    {
-      "token": "5784fffa5cfeca7736f6a2d540a45012",
-      "shortCode": "815343",
-      "createdAt": 1795790326566,
-      "expiresAt": 1795791226566,
-      "deviceNameHint": "Personal Device",
-      "consumed": true,
-      "pairedDeviceId": "dev-a8063773",
-      "pairedDeviceName": "Vca",
-      "pairedAt": 1795790350103
-    }
-  ],
+  "enrollmentTokens": [],
   "securityAgents": [
     {
       "id": "agent-ports",
@@ -713,9 +1040,9 @@
       "enabled": true,
       "mode": "enforce",
       "status": "alerting",
-      "inspectedCount": 44,
+      "inspectedCount": 46,
       "blockedCount": 1,
-      "lastScanAt": "2026-11-27T14:39:37.109Z"
+      "lastScanAt": "2026-11-27T14:48:34.310Z"
     },
     {
       "id": "agent-wifi",
@@ -755,6 +1082,140 @@
     }
   ],
   "attackTraces": [
+    {
+      "id": "trc-5c99fdd2",
+      "timestamp": "2026-11-27T14:48:34.311Z",
+      "severity": "critical",
+      "attackType": "Suspicious Outbound Data Exfiltration",
+      "sourceIp": "203.0.113.91",
+      "targetDeviceId": "dev-demo-nas",
+      "targetDeviceName": "Vault NAS 4-Bay (Demo)",
+      "targetPort": 8443,
+      "protocol": "TCP",
+      "interfaceType": "ethernet",
+      "agentId": "agent-ports",
+      "agentName": "Port & Socket Watcher",
+      "status": "active",
+      "summary": "Defense drill: Sustained outbound egress spike (7,850 Kbps TX vs 140 Kbps RX) from Vault NAS 4-Bay (Demo) to external endpoint 203.0.113.91:8443.",
+      "evidence": [
+        "Outbound TX rate 7,850 Kbps vs 140 Kbps RX (56:1 egress ratio) on TCP/8443",
+        "External destination 203.0.113.91 (Tokyo AS45102)",
+        "Flagged by Port & Socket Watcher bandwidth anomaly detector"
+      ],
+      "hops": [
+        {
+          "hop": 1,
+          "nodeName": "Originating Endpoint",
+          "ipAddress": "203.0.113.91",
+          "role": "source",
+          "latencyMs": 2,
+          "verdict": "flagged",
+          "detail": "Inbound TCP probe originated from 203.0.113.91"
+        },
+        {
+          "hop": 2,
+          "nodeName": "Home Router / Gateway",
+          "ipAddress": "169.254.8.1",
+          "role": "gateway",
+          "latencyMs": 4,
+          "verdict": "inspected",
+          "detail": "Packet inspected crossing gateway toward 192.168.1.50:8443"
+        },
+        {
+          "hop": 3,
+          "nodeName": "Vault NAS 4-Bay (Demo)",
+          "ipAddress": "192.168.1.50",
+          "role": "target_host",
+          "latencyMs": 9,
+          "verdict": "flagged",
+          "detail": "Target socket TCP/8443 touched on vault-nas.local"
+        },
+        {
+          "hop": 4,
+          "nodeName": "Port & Socket Watcher",
+          "ipAddress": "127.0.0.1",
+          "role": "security_agent",
+          "latencyMs": 1,
+          "verdict": "inspected",
+          "detail": "Agent logged alert & trace for administrator review"
+        }
+      ],
+      "originGeo": {
+        "lat": 35.6762,
+        "lon": 139.6503,
+        "city": "Tokyo",
+        "country": "JP",
+        "asn": "AS45102 · Tokyo Transit",
+        "isLocal": false
+      }
+    },
+    {
+      "id": "trc-424bc738",
+      "timestamp": "2026-11-27T14:47:26.697Z",
+      "severity": "critical",
+      "attackType": "Suspicious Outbound Data Exfiltration",
+      "sourceIp": "203.0.113.91",
+      "targetDeviceId": "dev-demo-nas",
+      "targetDeviceName": "Vault NAS 4-Bay (Demo)",
+      "targetPort": 8443,
+      "protocol": "TCP",
+      "interfaceType": "ethernet",
+      "agentId": "agent-ports",
+      "agentName": "Port & Socket Watcher",
+      "status": "active",
+      "summary": "Defense drill: Sustained outbound egress spike (7,850 Kbps TX vs 140 Kbps RX) from Vault NAS 4-Bay (Demo) to external endpoint 203.0.113.91:8443.",
+      "evidence": [
+        "Outbound TX rate 7,850 Kbps vs 140 Kbps RX (56:1 egress ratio) on TCP/8443",
+        "External destination 203.0.113.91 (Tokyo AS45102)",
+        "Flagged by Port & Socket Watcher bandwidth anomaly detector"
+      ],
+      "hops": [
+        {
+          "hop": 1,
+          "nodeName": "Originating Endpoint",
+          "ipAddress": "203.0.113.91",
+          "role": "source",
+          "latencyMs": 2,
+          "verdict": "flagged",
+          "detail": "Inbound TCP probe originated from 203.0.113.91"
+        },
+        {
+          "hop": 2,
+          "nodeName": "Home Router / Gateway",
+          "ipAddress": "169.254.8.1",
+          "role": "gateway",
+          "latencyMs": 4,
+          "verdict": "inspected",
+          "detail": "Packet inspected crossing gateway toward 192.168.1.50:8443"
+        },
+        {
+          "hop": 3,
+          "nodeName": "Vault NAS 4-Bay (Demo)",
+          "ipAddress": "192.168.1.50",
+          "role": "target_host",
+          "latencyMs": 9,
+          "verdict": "flagged",
+          "detail": "Target socket TCP/8443 touched on vault-nas.local"
+        },
+        {
+          "hop": 4,
+          "nodeName": "Port & Socket Watcher",
+          "ipAddress": "127.0.0.1",
+          "role": "security_agent",
+          "latencyMs": 1,
+          "verdict": "inspected",
+          "detail": "Agent logged alert & trace for administrator review"
+        }
+      ],
+      "originGeo": {
+        "lat": 35.6762,
+        "lon": 139.6503,
+        "city": "Tokyo",
+        "country": "JP",
+        "asn": "AS45102 · Tokyo Transit",
+        "isLocal": false
+      }
+    },
     {
       "id": "trc-636563f3",
       "timestamp": "2026-11-27T14:40:15.665Z",
@@ -1003,12 +1464,15 @@
       "asn": "AS45102 · Tokyo Transit",
       "lat": 35.6762,
       "lon": 139.6503,
-      "status": "watching",
+      "status": "escalated",
       "autoAlertOnActivity": true,
-      "hitCount": 1,
+      "hitCount": 3,
       "firstSeenAt": "2026-11-27T14:39:51.514Z",
-      "lastSeenAt": "2026-11-27T14:39:51.514Z",
-      "linkedTraceIds": [],
+      "lastSeenAt": "2026-11-27T14:48:34.311Z",
+      "linkedTraceIds": [
+        "trc-5c99fdd2",
+        "trc-424bc738"
+      ],
       "notes": ""
     }
   ]

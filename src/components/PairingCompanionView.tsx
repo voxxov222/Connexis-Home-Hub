@@ -1,15 +1,26 @@
 import {
+  BatteryCharging,
   CheckCircle2,
+  FolderOpen,
   FolderUp,
+  ImagePlus,
   Monitor,
   MonitorUp,
+  ShieldCheck,
   Smartphone,
   StopCircle,
+  Terminal,
   Unplug,
   Wifi,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import type { DeviceOS, NetworkDevice } from '../lib/types.ts';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { detectMediaKind, formatBytes } from '../lib/networkLogic.ts';
+import type {
+  DeviceOS,
+  NetworkDevice,
+  RemoteCategoryId,
+  RemoteFileEntry,
+} from '../lib/types.ts';
 
 interface PairingCompanionViewProps {
   initialCode: string;
@@ -21,6 +32,17 @@ interface StoredCompanion {
   credential: string;
 }
 
+interface DetectedHardware {
+  deviceModel: string | null;
+  osVersion: string | null;
+  memoryTotalBytes: number | null;
+  memoryAvailableBytes: number | null;
+  batteryLevel: number | null;
+  batteryCharging: boolean | null;
+  storageUsedBytes: number | null;
+  storageTotalBytes: number | null;
+}
+
 const COMPANION_STORAGE_KEY = 'connexis_companion_v1';
 
 function detectClientDeviceDefaults(): { os: DeviceOS; name: string } {
@@ -30,10 +52,113 @@ function detectClientDeviceDefaults(): { os: DeviceOS; name: string } {
   const ua = navigator.userAgent;
   if (/iPhone/i.test(ua)) return { os: 'iOS', name: 'iPhone' };
   if (/iPad/i.test(ua)) return { os: 'iOS', name: 'iPad' };
-  if (/Android/i.test(ua)) return { os: 'Android', name: 'Android Phone' };
+  if (/Android/i.test(ua)) {
+    const match = /Android[^;)]*;\s*([^;)]+)\s*(?:Build|\))/i.exec(ua);
+    const model = match?.[1]?.trim();
+    return {
+      os: 'Android',
+      name: model && model !== 'K' ? model : 'Android Phone',
+    };
+  }
   if (/Macintosh|Mac OS X/i.test(ua)) return { os: 'macOS', name: 'MacBook Companion' };
   if (/Windows/i.test(ua)) return { os: 'Windows 11', name: 'Windows PC' };
   return { os: 'Linux', name: 'Linux Device' };
+}
+
+async function probeRealBrowserHardware(): Promise<DetectedHardware> {
+  const result: DetectedHardware = {
+    deviceModel: null,
+    osVersion: null,
+    memoryTotalBytes: null,
+    memoryAvailableBytes: null,
+    batteryLevel: null,
+    batteryCharging: null,
+    storageUsedBytes: null,
+    storageTotalBytes: null,
+  };
+
+  if (typeof navigator === 'undefined') return result;
+
+  try {
+    const navAny = navigator as unknown as {
+      userAgentData?: {
+        getHighEntropyValues?: (
+          hints: string[],
+        ) => Promise<{ model?: string; platform?: string; platformVersion?: string }>;
+      };
+      deviceMemory?: number;
+      getBattery?: () => Promise<{ level: number; charging: boolean }>;
+      storage?: { estimate?: () => Promise<{ usage?: number; quota?: number }> };
+    };
+
+    if (navAny.userAgentData?.getHighEntropyValues) {
+      const entropy = await navAny.userAgentData.getHighEntropyValues([
+        'model',
+        'platform',
+        'platformVersion',
+      ]);
+      if (entropy.model) result.deviceModel = entropy.model;
+      if (entropy.platform) {
+        result.osVersion = entropy.platformVersion
+          ? `${entropy.platform} ${entropy.platformVersion}`
+          : entropy.platform;
+      }
+    }
+
+    if (!result.deviceModel) {
+      const match = /Android[^;)]*;\s*([^;)]+)\s*(?:Build|\))/i.exec(navigator.userAgent);
+      if (match?.[1] && match[1].trim() !== 'K') {
+        result.deviceModel = match[1].trim();
+      }
+    }
+
+    if (typeof navAny.deviceMemory === 'number' && navAny.deviceMemory > 0) {
+      result.memoryTotalBytes = navAny.deviceMemory * 1024 * 1024 * 1024;
+    }
+
+    if (navAny.getBattery) {
+      try {
+        const bat = await navAny.getBattery();
+        result.batteryLevel = Math.round(bat.level * 100);
+        result.batteryCharging = Boolean(bat.charging);
+      } catch {
+        // Battery API may be unavailable on iOS/desktop Firefox
+      }
+    }
+
+    if (navAny.storage?.estimate) {
+      try {
+        const est = await navAny.storage.estimate();
+        if (typeof est.quota === 'number' && est.quota > 0) {
+          result.storageTotalBytes = est.quota;
+          result.storageUsedBytes = typeof est.usage === 'number' ? est.usage : 0;
+        }
+      } catch {
+        // ignore storage quota restrictions
+      }
+    }
+  } catch {
+    // ignore browser API errors
+  }
+
+  return result;
+}
+
+function categoryFromFilePath(path: string, mimeType: string, name: string): RemoteCategoryId {
+  const lower = path.toLowerCase();
+  if (lower.includes('/download')) return 'downloads';
+  if (lower.includes('/music')) return 'music';
+  if (lower.includes('/movies') || lower.includes('/videos')) return 'videos';
+  if (lower.includes('/dcim') || lower.includes('/pictures') || lower.includes('/screenshots')) {
+    return 'pictures';
+  }
+  if (lower.includes('/documents')) return 'documents';
+  const kind = detectMediaKind(mimeType, name);
+  if (kind === 'image') return 'pictures';
+  if (kind === 'video') return 'videos';
+  if (kind === 'audio') return 'music';
+  if (kind === 'document') return 'documents';
+  return 'internal';
 }
 
 export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompanionViewProps) {
@@ -46,6 +171,7 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
   const [os, setOs] = useState<DeviceOS>(defaults.os);
   const [pairedDevice, setPairedDevice] = useState<NetworkDevice | null>(null);
   const [deviceCredential, setDeviceCredential] = useState<string>('');
+  const [hardware, setHardware] = useState<DetectedHardware | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
@@ -53,6 +179,10 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
   const [uploadFolderId, setUploadFolderId] = useState<'fld-home' | 'fld-media'>('fld-home');
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState<string | null>(null);
+  const [wallpaperStatus, setWallpaperStatus] = useState<string | null>(null);
+  const [indexedCount, setIndexedCount] = useState<number>(0);
+  const [grantedFolderLabel, setGrantedFolderLabel] = useState<string | null>(null);
+  const [showAndroidBridgeHelp, setShowAndroidBridgeHelp] = useState(false);
   const [receivedCast, setReceivedCast] = useState<{
     fileName: string;
     previewUrl: string;
@@ -63,8 +193,26 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
   const wsRef = useRef<WebSocket | null>(null);
   const streamTimerRef = useRef<number | null>(null);
   const displayStreamRef = useRef<MediaStream | null>(null);
+  const sharedEntriesRef = useRef<RemoteFileEntry[]>([]);
+  const sharedFilesMapRef = useRef<Map<string, File>>(new Map());
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Restore existing companion session if no fresh code was provided, or validate URL code
+  // Probe real browser hardware specs cleanly
+  useEffect(() => {
+    let active = true;
+    probeRealBrowserHardware().then((info) => {
+      if (!active) return;
+      setHardware(info);
+      if (info.deviceModel && defaults.name === 'Android Phone') {
+        setName(info.deviceModel);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [defaults.name]);
+
+  // Restore existing companion session or verify QR code
   useEffect(() => {
     if (!initialCode) {
       try {
@@ -111,6 +259,40 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
     };
   }, [initialCode]);
 
+  const syncHardwareCapabilities = useCallback(
+    async (dev: NetworkDevice, cred: string, hw: DetectedHardware) => {
+      try {
+        await fetch(`/api/devices/${encodeURIComponent(dev.id)}/capabilities`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(cred ? { 'x-device-credential': cred } : {}),
+          },
+          body: JSON.stringify({
+            credential: cred,
+            deviceModel: hw.deviceModel ?? dev.name,
+            osVersion: hw.osVersion,
+            memoryTotalBytes: hw.memoryTotalBytes,
+            memoryAvailableBytes: hw.memoryAvailableBytes,
+            batteryLevel: hw.batteryLevel,
+            batteryCharging: hw.batteryCharging,
+            storageUsedBytes: hw.storageUsedBytes,
+            storageTotalBytes: hw.storageTotalBytes,
+          }),
+        });
+      } catch {
+        // ignore network hiccup
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (pairedDevice && hardware) {
+      void syncHardwareCapabilities(pairedDevice, deviceCredential, hardware);
+    }
+  }, [pairedDevice, deviceCredential, hardware, syncHardwareCapabilities]);
+
   const handlePair = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -156,14 +338,24 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
     wsRef.current = ws;
 
     let heartbeatId: number | null = null;
-    const sendHeartbeat = () => {
+    const sendHeartbeat = async () => {
       if (ws.readyState !== WebSocket.OPEN) return;
+      const hw = await probeRealBrowserHardware();
+      setHardware(hw);
       const conn = (navigator as unknown as { connection?: { downlink?: number } }).connection;
       ws.send(
         JSON.stringify({
           type: 'agent:telemetry',
           uploadMbps: 0.4,
           downloadMbps: conn?.downlink ?? 12.5,
+          deviceModel: hw.deviceModel ?? pairedDevice.name,
+          osVersion: hw.osVersion,
+          memoryTotalBytes: hw.memoryTotalBytes,
+          memoryAvailableBytes: hw.memoryAvailableBytes,
+          batteryLevel: hw.batteryLevel,
+          batteryCharging: hw.batteryCharging,
+          storageUsedBytes: hw.storageUsedBytes,
+          storageTotalBytes: hw.storageTotalBytes,
         }),
       );
     };
@@ -177,9 +369,20 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
           credential: deviceCredential,
         }),
       );
-      heartbeatId = window.setInterval(sendHeartbeat, 15000);
+      if (sharedEntriesRef.current.length > 0) {
+        ws.send(
+          JSON.stringify({
+            type: 'remote:fs_index',
+            entries: sharedEntriesRef.current,
+          }),
+        );
+      }
+      heartbeatId = window.setInterval(() => {
+        void sendHeartbeat();
+      }, 15000);
     };
-    ws.onmessage = (ev) => {
+
+    ws.onmessage = async (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
         if (msg.type === 'media:cast') {
@@ -190,6 +393,45 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
           });
         } else if (msg.type === 'remote:clipboard') {
           setClipboardInbox(msg.text);
+        } else if (msg.type === 'remote:fs_list') {
+          ws.send(
+            JSON.stringify({
+              type: 'remote:fs_list_result',
+              requestId: msg.requestId,
+              entries: sharedEntriesRef.current,
+            }),
+          );
+        } else if (msg.type === 'remote:fs_fetch') {
+          const targetFile = sharedFilesMapRef.current.get(String(msg.path || ''));
+          if (!targetFile) {
+            ws.send(
+              JSON.stringify({
+                type: 'remote:fs_fetch_result',
+                requestId: msg.requestId,
+                error: 'File not found in granted folder.',
+              }),
+            );
+            return;
+          }
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const res = String(reader.result || '');
+              const idx = res.indexOf(',');
+              resolve(idx >= 0 ? res.slice(idx + 1) : res);
+            };
+            reader.onerror = () => reject(new Error('Read failed'));
+            reader.readAsDataURL(targetFile);
+          });
+          ws.send(
+            JSON.stringify({
+              type: 'remote:fs_fetch_result',
+              requestId: msg.requestId,
+              fileName: targetFile.name,
+              mimeType: targetFile.type || 'application/octet-stream',
+              base64,
+            }),
+          );
         } else if (msg.type === 'companion:error') {
           try {
             localStorage.removeItem(COMPANION_STORAGE_KEY);
@@ -203,6 +445,7 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
         // ignore
       }
     };
+
     ws.onclose = () => {
       setWsConnected(false);
       if (heartbeatId) clearInterval(heartbeatId);
@@ -215,6 +458,190 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
       ws.close();
     };
   }, [pairedDevice, deviceCredential]);
+
+  const publishIndexedFolder = (
+    folderLabel: string,
+    entries: RemoteFileEntry[],
+    fileMap: Map<string, File>,
+  ) => {
+    sharedEntriesRef.current = entries;
+    sharedFilesMapRef.current = fileMap;
+    setIndexedCount(entries.length);
+    setGrantedFolderLabel(folderLabel);
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'remote:fs_index',
+          entries,
+          storageVolumes: [
+            {
+              id: 'internal',
+              label: folderLabel,
+              kind: 'internal',
+              totalBytes: hardware?.storageTotalBytes ?? null,
+              usedBytes: hardware?.storageUsedBytes ?? null,
+              mounted: true,
+            },
+          ],
+        }),
+      );
+    }
+  };
+
+  const handleGrantDirectoryAccess = async () => {
+    const picker = (window as unknown as {
+      showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
+    }).showDirectoryPicker;
+
+    if (!picker) {
+      folderInputRef.current?.click();
+      return;
+    }
+
+    try {
+      const rootHandle = await picker();
+      const entries: RemoteFileEntry[] = [];
+      const fileMap = new Map<string, File>();
+      const seenFolders = new Set<string>();
+
+      const walk = async (dirHandle: FileSystemDirectoryHandle, prefix: string, depth: number) => {
+        if (depth > 3 || entries.length > 500) return;
+        const iterable = dirHandle as unknown as {
+          values: () => AsyncIterable<FileSystemHandle>;
+        };
+        for await (const handle of iterable.values()) {
+          const itemPath = `${prefix}/${handle.name}`;
+          if (handle.kind === 'directory') {
+            if (!seenFolders.has(itemPath)) {
+              seenFolders.add(itemPath);
+              entries.push({
+                id: `cmp-dir-${entries.length}`,
+                name: handle.name,
+                path: itemPath,
+                kind: 'folder',
+                sizeBytes: 0,
+                mimeType: 'inode/directory',
+                modifiedAt: new Date().toISOString(),
+                volumeId: 'internal',
+                category: categoryFromFilePath(itemPath, '', handle.name),
+              });
+            }
+            await walk(handle as FileSystemDirectoryHandle, itemPath, depth + 1);
+          } else {
+            const file = await (handle as FileSystemFileHandle).getFile();
+            fileMap.set(itemPath, file);
+            entries.push({
+              id: `cmp-file-${entries.length}`,
+              name: file.name,
+              path: itemPath,
+              kind: 'file',
+              sizeBytes: file.size,
+              mimeType: file.type || 'application/octet-stream',
+              modifiedAt: new Date(file.lastModified).toISOString(),
+              volumeId: 'internal',
+              category: categoryFromFilePath(itemPath, file.type || '', file.name),
+            });
+          }
+        }
+      };
+
+      await walk(rootHandle, '', 0);
+      publishIndexedFolder(rootHandle.name || 'Internal Storage', entries, fileMap);
+      setUploadMessage(`Granted Hub live access to ${entries.length} items from "${rootHandle.name}".`);
+    } catch {
+      folderInputRef.current?.click();
+    }
+  };
+
+  const handleFallbackFolderInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const entries: RemoteFileEntry[] = [];
+    const fileMap = new Map<string, File>();
+    const folderSet = new Set<string>();
+
+    for (const file of files.slice(0, 500)) {
+      const rel = (file as unknown as { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      const parts = rel.split('/').filter(Boolean);
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        acc += `/${parts[i]}`;
+        if (!folderSet.has(acc)) {
+          folderSet.add(acc);
+          entries.push({
+            id: `cmp-dir-${entries.length}`,
+            name: parts[i],
+            path: acc,
+            kind: 'folder',
+            sizeBytes: 0,
+            mimeType: 'inode/directory',
+            modifiedAt: new Date(file.lastModified).toISOString(),
+            volumeId: 'internal',
+            category: categoryFromFilePath(acc, '', parts[i]),
+          });
+        }
+      }
+      const fullPath = `/${parts.join('/')}`;
+      fileMap.set(fullPath, file);
+      entries.push({
+        id: `cmp-file-${entries.length}`,
+        name: file.name,
+        path: fullPath,
+        kind: 'file',
+        sizeBytes: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        modifiedAt: new Date(file.lastModified).toISOString(),
+        volumeId: 'internal',
+        category: categoryFromFilePath(fullPath, file.type || '', file.name),
+      });
+    }
+
+    const rootName = ((files[0] as unknown as { webkitRelativePath?: string }).webkitRelativePath || 'Shared')
+      .split('/')[0] || 'Internal Storage';
+    publishIndexedFolder(rootName, entries, fileMap);
+    setUploadMessage(`Granted Hub access to ${entries.length} items from "${rootName}".`);
+    e.target.value = '';
+  };
+
+  const handleShareWallpaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !pairedDevice) return;
+    setWallpaperStatus('Uploading wallpaper...');
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const comma = result.indexOf(',');
+          resolve(comma >= 0 ? result.slice(comma + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read image.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch(`/api/devices/${encodeURIComponent(pairedDevice.id)}/wallpaper`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(deviceCredential ? { 'x-device-credential': deviceCredential } : {}),
+        },
+        body: JSON.stringify({
+          credential: deviceCredential,
+          mimeType: file.type || 'image/jpeg',
+          base64,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Wallpaper upload failed.');
+      }
+      setWallpaperStatus(`Shared "${file.name}" as active device wallpaper.`);
+    } catch (err) {
+      setWallpaperStatus(err instanceof Error ? err.message : 'Unable to upload wallpaper.');
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   const stopScreenShare = () => {
     if (streamTimerRef.current) {
@@ -336,7 +763,7 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-[#F3F5F9] dark:bg-[#0B0F17]">
-      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 shadow-xl p-6 space-y-5">
+      <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 shadow-xl p-6 space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#0067C0] text-white flex items-center justify-center shrink-0">
@@ -347,7 +774,7 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
                 Connexis Device Companion
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Encrypted WebSocket Pairing
+                Encrypted WebSocket Pairing & Permissions
               </p>
             </div>
           </div>
@@ -448,11 +875,118 @@ export function PairingCompanionView({ initialCode, onExitToHub }: PairingCompan
               </button>
             </div>
 
-            {/* Send file from paired device to Hub */}
+            {/* Real Browser Hardware Telemetry */}
+            {hardware && (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#0067C0]" />
+                  Detected Hardware Telemetry (Browser API)
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">Memory</div>
+                    <div className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {hardware.memoryTotalBytes ? formatBytes(hardware.memoryTotalBytes) : 'Hidden by browser'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">Battery</div>
+                    <div className="font-mono tabular-nums text-slate-900 dark:text-slate-100 inline-flex items-center gap-1">
+                      {hardware.batteryLevel !== null ? (
+                        <>
+                          <BatteryCharging className="w-3 h-3 text-emerald-500" />
+                          {hardware.batteryLevel}% {hardware.batteryCharging ? '(Charging)' : ''}
+                        </>
+                      ) : (
+                        'Not reported'
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 dark:text-slate-400">Origin Quota</div>
+                    <div className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {hardware.storageTotalBytes ? formatBytes(hardware.storageTotalBytes) : 'Restricted'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Storage & Wallpaper Permissions */}
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Send Photo or File to Hub
+                  Remote Explorer & Wallpaper Permissions
+                </span>
+                {indexedCount > 0 && (
+                  <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                    {indexedCount} items live
+                  </span>
+                )}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleGrantDirectoryAccess}
+                  className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-[#0067C0] text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <FolderOpen className="w-4 h-4 text-[#0067C0]" />
+                  {grantedFolderLabel ? `Shared: ${grantedFolderLabel}` : 'Grant Device Folder Access'}
+                </button>
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  multiple
+                  webkitdirectory=""
+                  className="hidden"
+                  onChange={handleFallbackFolderInput}
+                />
+
+                <label className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-[#0067C0] text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-2 cursor-pointer">
+                  <ImagePlus className="w-4 h-4 text-[#0067C0]" />
+                  Share Device Wallpaper
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={handleShareWallpaper}
+                  />
+                </label>
+              </div>
+
+              {wallpaperStatus && (
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">{wallpaperStatus}</p>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowAndroidBridgeHelp((v) => !v)}
+                className="text-[11px] text-[#0067C0] dark:text-[#60CDFF] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Terminal className="w-3 h-3" />
+                {showAndroidBridgeHelp
+                  ? 'Hide Android / Galaxy S26 Full-Storage Bridge'
+                  : 'Need full /sdcard or lockscreen wallpaper sync on Samsung Galaxy S26?'}
+              </button>
+
+              {showAndroidBridgeHelp && (
+                <div className="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] font-mono space-y-1.5">
+                  <div className="text-slate-400">
+                    Android browsers sandbox /storage/emulated/0 and WallpaperManager. Grant folders above, or run the Connexis Agent via Termux on your Galaxy S26:
+                  </div>
+                  <div className="select-all text-sky-300">
+                    termux-setup-storage && node connexis-agent.mjs --shared-dir=/sdcard
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Send individual file from paired device to Hub */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Quick Upload File to Hub
                 </span>
                 <select
                   aria-label="Target shared folder"

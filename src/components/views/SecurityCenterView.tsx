@@ -35,6 +35,7 @@ import type {
   WirelessLink,
 } from '../../lib/types.ts';
 import { PortBandwidthMap } from '../PortBandwidthMap.tsx';
+import { PortTrafficHeatmap } from '../PortTrafficHeatmap.tsx';
 import { type GlobeThreatMarker, ThreatGlobe3D, buildGlobeThreatMarkers } from '../ThreatGlobe3D.tsx';
 
 export type SecuritySubTab = 'agents' | 'ports' | 'wireless' | 'trace' | 'globe';
@@ -984,6 +985,16 @@ export function SecurityCenterView({
       {/* TAB 2: PORTS & CONNECTIONS */}
       {activeSubTab === 'ports' && (
         <div className="space-y-6">
+          <PortTrafficHeatmap
+            connections={snapshot.portConnections}
+            blockedIpSet={blockedIpSet}
+            watchedIpSet={watchedIpSet}
+            onTraceConnection={(connectionId) => handleTraceTarget({ connectionId })}
+            onWatchIp={(ip, label) => void handleWatchIp(ip, label)}
+            onBlockIp={(ip, reason) => void onBlockIp(ip, reason)}
+            onSimulateExfiltration={() => void handleSimulateProbe('exfiltration')}
+          />
+
           <PortBandwidthMap
             connections={snapshot.portConnections}
             blockedIpSet={blockedIpSet}

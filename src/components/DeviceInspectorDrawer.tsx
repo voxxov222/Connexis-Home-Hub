@@ -17,6 +17,7 @@ interface DeviceInspectorDrawerProps {
   onUpdateTrust: (deviceId: string, trustState: 'trusted' | 'quarantined') => Promise<void>;
   onRemoveDevice: (deviceId: string) => Promise<void>;
   onLaunchRemote: (device: NetworkDevice) => void;
+  onBrowseFiles: (device: NetworkDevice) => void;
   onOpenFolder: (folderId: string) => void;
 }
 
@@ -27,6 +28,7 @@ export function DeviceInspectorDrawer({
   onUpdateTrust,
   onRemoveDevice,
   onLaunchRemote,
+  onBrowseFiles,
   onOpenFolder,
 }: DeviceInspectorDrawerProps) {
   if (!device) return null;
@@ -173,11 +175,22 @@ export function DeviceInspectorDrawer({
 
         {/* Actions */}
         <div className="p-5 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/60">
+          {device.trustState !== 'quarantined' && (
+            <button
+              type="button"
+              onClick={() => onBrowseFiles(device)}
+              className="w-full py-2.5 px-4 rounded-lg bg-[#0067C0] hover:bg-[#005A9E] text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <FolderOpen className="w-4 h-4" />
+              Browse Device Filesystem
+            </button>
+          )}
+
           {device.category === 'computer' && device.trustState !== 'quarantined' && (
             <button
               type="button"
               onClick={() => onLaunchRemote(device)}
-              className="w-full py-2.5 px-4 rounded-lg bg-[#0067C0] hover:bg-[#005A9E] text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full py-2 px-4 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-[#0067C0] text-slate-800 dark:text-slate-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <MonitorPlay className="w-4 h-4" />
               Open Remote Control Center

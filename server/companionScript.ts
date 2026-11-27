@@ -1,11 +1,11 @@
 export function buildCompanionAgentScript(wsUrl: string, enrollmentToken: string): string {
   return `#!/usr/bin/env node
 /**
- * Connexis Lightweight Companion Agent (Windows / macOS / Linux)
- * Requires Node.js 20+ (uses built-in WebSocket on Node 22+ or global WebSocket).
+ * Connexis Lightweight Companion Agent (Windows / macOS / Linux / Termux Android)
+ * Requires Node.js 22+ (built-in global WebSocket).
  * Usage:
  *   node connexis-agent.mjs
- *   node connexis-agent.mjs --shared-dir=./MySharedFolder
+ *   node connexis-agent.mjs --shared-dir=/path/to/AuthorizedFolder
  */
 import os from 'node:os';
 import fs from 'node:fs';
@@ -32,6 +32,7 @@ function getPlatformName() {
   const p = os.platform();
   if (p === 'win32') return 'Windows 11';
   if (p === 'darwin') return 'macOS';
+  if (p === 'android') return 'Android';
   return 'Linux';
 }
 
@@ -41,10 +42,71 @@ function sampleCpuPercent() {
   return Math.min(100, Math.round((loads[0] / cores) * 100));
 }
 
-function sampleMemoryPercent() {
+function sampleMemoryStats() {
   const total = os.totalmem();
   const free = os.freemem();
-  return Math.round(((total - free) / total) * 100);
+  return {
+    totalBytes: total,
+    availableBytes: free,
+    usagePercent: Math.round(((total - free) / total) * 100),
+  };
+}
+
+function resolveAuthorizedPath(remotePath) {
+  if (!SHARED_DIR || !fs.existsSync(SHARED_DIR)) return null;
+  const cleaned = String(remotePath || '/').replace(/\\\\/g, '/');
+  if (cleaned.includes('..') || cleaned.includes('\\0')) return null;
+  const segments = cleaned.split('/').filter(Boolean);
+  const resolved = path.resolve(SHARED_DIR, ...segments);
+  if (resolved !== SHARED_DIR && !resolved.startsWith(SHARED_DIR + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+function buildDirectoryEntries(relPath = '/', depth = 0) {
+  const dir = resolveAuthorizedPath(relPath);
+  if (!dir || !fs.existsSync(dir) || depth > 2) return [];
+  const results = [];
+  const list = fs.readdirSync(dir, { withFileTypes: true }).slice(0, 150);
+  for (const item of list) {
+    const abs = path.join(dir, item.name);
+    const posixRel = (relPath === '/' ? '' : relPath) + '/' + item.name;
+    try {
+      const st = fs.statSync(abs);
+      if (item.isDirectory()) {
+        results.push({
+          id: 'cmp-dir-' + Buffer.from(posixRel).toString('hex').slice(0, 12),
+          name: item.name,
+          path: posixRel,
+          kind: 'folder',
+          sizeBytes: 0,
+          mimeType: 'inode/directory',
+          modifiedAt: st.mtime.toISOString(),
+          volumeId: 'internal',
+          category: 'internal',
+        });
+        if (depth < 2) {
+          results.push(...buildDirectoryEntries(posixRel, depth + 1));
+        }
+      } else if (item.isFile()) {
+        results.push({
+          id: 'cmp-file-' + Buffer.from(posixRel).toString('hex').slice(0, 12),
+          name: item.name,
+          path: posixRel,
+          kind: 'file',
+          sizeBytes: st.size,
+          mimeType: 'application/octet-stream',
+          modifiedAt: st.mtime.toISOString(),
+          volumeId: 'internal',
+          category: 'internal',
+        });
+      }
+    } catch {
+      // Skip unreadable entries
+    }
+  }
+  return results;
 }
 
 function sampleLocalPorts(localIp) {
@@ -52,9 +114,9 @@ function sampleLocalPorts(localIp) {
   if (os.platform() !== 'linux') return ports;
   try {
     const raw = fs.readFileSync('/proc/net/tcp', 'utf-8');
-    const lines = raw.split('\n').slice(1);
+    const lines = raw.split('\\n').slice(1);
     for (const line of lines) {
-      const cols = line.trim().split(/\s+/);
+      const cols = line.trim().split(/\\s+/);
       if (cols.length < 4) continue;
       const [, lHex, rHex, stHex] = cols;
       const lParts = lHex.split(':');
@@ -96,6 +158,7 @@ console.log(\`Connecting to Connexis Hub at \${HUB_WS_URL} ...\`);
 const ws = new WebSocket(HUB_WS_URL);
 
 ws.addEventListener('open', () => {
+  const mem = sampleMemoryStats();
   ws.send(JSON.stringify({
     type: 'agent:hello',
     token: ENROLLMENT_TOKEN,
@@ -104,7 +167,11 @@ ws.addEventListener('open', () => {
     os: getPlatformName(),
     ipAddress: getLocalIp(),
     cpuUsage: sampleCpuPercent(),
-    memoryUsage: sampleMemoryPercent(),
+    memoryUsage: mem.usagePercent,
+    deviceModel: os.hostname(),
+    osVersion: os.type() + ' ' + os.release(),
+    memoryTotalBytes: mem.totalBytes,
+    memoryAvailableBytes: mem.availableBytes,
   }));
 });
 
@@ -114,14 +181,32 @@ ws.addEventListener('message', (event) => {
     if (msg.type === 'agent:registered') {
       deviceId = msg.deviceId;
       console.log(\`Registered with Connexis Hub as \${deviceId}.\`);
+      if (SHARED_DIR && fs.existsSync(SHARED_DIR)) {
+        const entries = buildDirectoryEntries('/');
+        ws.send(JSON.stringify({
+          type: 'remote:fs_index',
+          entries,
+          storageVolumes: [{
+            id: 'internal',
+            label: path.basename(SHARED_DIR) || 'Shared Storage',
+            kind: 'internal',
+            totalBytes: null,
+            usedBytes: null,
+            mounted: true,
+          }],
+        }));
+      }
       setInterval(() => {
         if (ws.readyState === WebSocket.OPEN && deviceId) {
           const ip = getLocalIp();
+          const mem = sampleMemoryStats();
           ws.send(JSON.stringify({
             type: 'agent:telemetry',
             deviceId,
             cpuUsage: sampleCpuPercent(),
-            memoryUsage: sampleMemoryPercent(),
+            memoryUsage: mem.usagePercent,
+            memoryTotalBytes: mem.totalBytes,
+            memoryAvailableBytes: mem.availableBytes,
             uploadMbps: 0.4,
             downloadMbps: 1.2,
           }));
@@ -135,19 +220,31 @@ ws.addEventListener('message', (event) => {
           }
         }
       }, 5000);
-    } else if (msg.type === 'agent:list_files') {
-      if (!SHARED_DIR || !fs.existsSync(SHARED_DIR)) {
-        ws.send(JSON.stringify({ type: 'agent:files_list', requestId: msg.requestId, files: [] }));
+    } else if (msg.type === 'remote:fs_list') {
+      const entries = buildDirectoryEntries(msg.path || '/');
+      ws.send(JSON.stringify({
+        type: 'remote:fs_list_result',
+        requestId: msg.requestId,
+        entries,
+      }));
+    } else if (msg.type === 'remote:fs_fetch') {
+      const target = resolveAuthorizedPath(msg.path);
+      if (!target || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        ws.send(JSON.stringify({
+          type: 'remote:fs_fetch_result',
+          requestId: msg.requestId,
+          error: 'File not found or outside authorized --shared-dir.',
+        }));
         return;
       }
-      const entries = fs.readdirSync(SHARED_DIR, { withFileTypes: true })
-        .filter((e) => e.isFile())
-        .slice(0, 100)
-        .map((e) => {
-          const st = fs.statSync(path.join(SHARED_DIR, e.name));
-          return { name: e.name, sizeBytes: st.size, modifiedAt: st.mtime.toISOString() };
-        });
-      ws.send(JSON.stringify({ type: 'agent:files_list', requestId: msg.requestId, files: entries }));
+      const buf = fs.readFileSync(target);
+      ws.send(JSON.stringify({
+        type: 'remote:fs_fetch_result',
+        requestId: msg.requestId,
+        fileName: path.basename(target),
+        mimeType: 'application/octet-stream',
+        base64: buf.toString('base64'),
+      }));
     } else if (msg.type === 'remote:power') {
       console.log(\`Received power request (\${msg.action}). Opt-in flag --allow-power is \${ALLOW_POWER ? 'ENABLED' : 'DISABLED'}.\`);
     }

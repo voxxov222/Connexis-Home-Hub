@@ -1,16 +1,27 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { isValidLocalIpOrHostname } from './src/lib/networkLogic.ts';
-import type { DeviceOS } from './src/lib/types.ts';
+import {
+  filterAndSortRemoteEntries,
+  isValidLocalIpOrHostname,
+  normalizeRemotePath,
+  sanitizeFileName,
+} from './src/lib/networkLogic.ts';
+import type { DeviceOS, RemoteCategoryId, RemoteFileEntry } from './src/lib/types.ts';
 import { runAssistantTurn } from './server/ai.ts';
 import { buildCompanionAgentScript } from './server/companionScript.ts';
 import { probeTcpReachability, runLocalNetworkScan } from './server/discovery.ts';
+import {
+  resolveDeviceWallpaperFile,
+  resolveStagedRemoteFilePath,
+  saveDeviceWallpaperFile,
+} from './server/remoteFs.ts';
 import { hubStore } from './server/store.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -22,6 +33,45 @@ app.use(express.json({ limit: '25mb' }));
 // Track connected WebSocket clients
 const dashboardClients = new Set<WebSocket>();
 const agentSockets = new Map<string, WebSocket>(); // deviceId -> WebSocket
+const pendingFsRequests = new Map<
+  string,
+  {
+    resolve: (data: Record<string, unknown>) => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+  }
+>();
+
+function requestCompanionRpc(
+  deviceId: string,
+  type: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 4500,
+): Promise<Record<string, unknown>> {
+  const ws = agentSockets.get(deviceId);
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    return Promise.reject(new Error('Companion WebSocket is not connected.'));
+  }
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingFsRequests.delete(requestId);
+      reject(new Error('Companion request timed out.'));
+    }, timeoutMs);
+    pendingFsRequests.set(requestId, { resolve, reject, timer });
+    ws.send(JSON.stringify({ type, requestId, ...payload }));
+  });
+}
+
+function isDeviceOrAdminAuthorized(req: express.Request, deviceId: string): boolean {
+  if (hubStore.isSessionValid(req.headers.authorization)) return true;
+  const cred =
+    (typeof req.headers['x-device-credential'] === 'string' && req.headers['x-device-credential']) ||
+    (typeof req.body?.credential === 'string' && req.body.credential) ||
+    '';
+  return Boolean(cred && hubStore.verifyDeviceCredential(deviceId, cred));
+}
+
 const chunkBuffers = new Map<
   string,
   {
@@ -301,6 +351,470 @@ app.delete('/api/devices/:id', requireAuth, (req, res) => {
   }
   broadcastStateSync();
   res.json({ ok: true });
+});
+
+// --- Remote Device Capabilities, Wallpaper & Filesystem ---
+app.post('/api/devices/:id/capabilities', (req, res) => {
+  const deviceId = req.params.id;
+  if (!isDeviceOrAdminAuthorized(req, deviceId)) {
+    res.status(401).json({ error: 'Device credential or admin sign-in required.' });
+    return;
+  }
+  const updated = hubStore.updateDeviceCapabilities(deviceId, {
+    deviceModel: req.body?.deviceModel ?? undefined,
+    osVersion: req.body?.osVersion ?? undefined,
+    memoryTotalBytes:
+      typeof req.body?.memoryTotalBytes === 'number' ? req.body.memoryTotalBytes : undefined,
+    memoryAvailableBytes:
+      typeof req.body?.memoryAvailableBytes === 'number' ? req.body.memoryAvailableBytes : undefined,
+    memoryUsage: typeof req.body?.memoryUsage === 'number' ? req.body.memoryUsage : undefined,
+    batteryLevel: typeof req.body?.batteryLevel === 'number' ? req.body.batteryLevel : undefined,
+    batteryCharging:
+      typeof req.body?.batteryCharging === 'boolean' ? req.body.batteryCharging : undefined,
+    storageUsedBytes:
+      typeof req.body?.storageUsedBytes === 'number' ? req.body.storageUsedBytes : undefined,
+    storageTotalBytes:
+      typeof req.body?.storageTotalBytes === 'number' ? req.body.storageTotalBytes : undefined,
+    devicePermissions:
+      req.body?.devicePermissions && typeof req.body.devicePermissions === 'object'
+        ? req.body.devicePermissions
+        : undefined,
+    storageVolumes: Array.isArray(req.body?.storageVolumes) ? req.body.storageVolumes : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Device not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ device: updated });
+});
+
+app.patch('/api/devices/:id/preferences', (req, res) => {
+  const updated = hubStore.updateDevicePreferences(req.params.id, {
+    autoSync: typeof req.body?.autoSync === 'boolean' ? req.body.autoSync : undefined,
+    notifyOnTransfer:
+      typeof req.body?.notifyOnTransfer === 'boolean' ? req.body.notifyOnTransfer : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Device not found.' });
+    return;
+  }
+  broadcastStateSync();
+  res.json({ device: updated });
+});
+
+app.post('/api/devices/:id/wallpaper', (req, res) => {
+  try {
+    const deviceId = req.params.id;
+    if (!isDeviceOrAdminAuthorized(req, deviceId)) {
+      res.status(401).json({ error: 'Device credential or admin sign-in required.' });
+      return;
+    }
+    const dev = hubStore.getDeviceById(deviceId);
+    if (!dev) {
+      res.status(404).json({ error: 'Device not found.' });
+      return;
+    }
+    const base64 = String(req.body?.base64 ?? '');
+    const mimeType = String(req.body?.mimeType ?? 'image/jpeg');
+    if (!base64) {
+      res.status(400).json({ error: 'Base64 image data is required.' });
+      return;
+    }
+    const buffer = Buffer.from(base64, 'base64');
+    saveDeviceWallpaperFile(deviceId, mimeType, buffer);
+    const wallpaperUrl = `/api/devices/${encodeURIComponent(deviceId)}/wallpaper?v=${Date.now()}`;
+    const updated = hubStore.updateDeviceCapabilities(deviceId, {
+      wallpaperUrl,
+      devicePermissions: { wallpaper: 'granted' },
+    });
+    broadcastStateSync();
+    res.json({ device: updated, wallpaperUrl });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save wallpaper.' });
+  }
+});
+
+app.get('/api/devices/:id/wallpaper', (req, res) => {
+  const found = resolveDeviceWallpaperFile(req.params.id);
+  if (!found) {
+    res.status(404).json({ error: 'No device wallpaper uploaded yet.' });
+    return;
+  }
+  res.setHeader('Content-Type', found.mimeType);
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(found.filePath);
+});
+
+app.get('/api/devices/:id/fs', async (req, res) => {
+  const device = hubStore.getDeviceById(req.params.id);
+  if (!device) {
+    res.status(404).json({ error: 'Device not found.' });
+    return;
+  }
+  if (device.trustState === 'quarantined') {
+    res.status(403).json({ error: 'Device is quarantined. Approve trust before accessing its filesystem.' });
+    return;
+  }
+
+  const rawPath = String(req.query.path ?? '/');
+  const norm = normalizeRemotePath(rawPath);
+  if (!norm.valid) {
+    res.status(400).json({ error: 'Invalid directory path.' });
+    return;
+  }
+
+  const volumeId = typeof req.query.volume === 'string' && req.query.volume ? req.query.volume : 'internal';
+  const category = typeof req.query.category === 'string' ? (req.query.category as RemoteCategoryId | 'all') : 'all';
+  const query = typeof req.query.query === 'string' ? req.query.query : '';
+
+  let { entries, source } = hubStore.getRemoteEntries(device.id);
+
+  // If a real companion is online and granted filesystem access, attempt a live WS refresh on root/folder browse
+  if (
+    !device.isDemo &&
+    device.id !== 'dev-hub-host' &&
+    device.devicePermissions?.filesystem === 'granted' &&
+    agentSockets.has(device.id) &&
+    !query
+  ) {
+    try {
+      const liveResp = await requestCompanionRpc(device.id, 'remote:fs_list', {
+        path: norm.path,
+        volumeId,
+      });
+      if (Array.isArray(liveResp.entries) && liveResp.entries.length > 0) {
+        const merged = new Map<string, RemoteFileEntry>();
+        for (const existing of entries) merged.set(existing.path, existing);
+        for (const item of liveResp.entries as RemoteFileEntry[]) merged.set(item.path, item);
+        entries = Array.from(merged.values());
+        source = 'live_companion';
+      }
+    } catch {
+      // Fall back to cached companion index cleanly
+    }
+  }
+
+  const filtered = filterAndSortRemoteEntries(entries, {
+    query,
+    folderPath: category === 'internal' || category === 'sd' || category === 'all' ? norm.path : undefined,
+    category: category !== 'internal' && category !== 'sd' && category !== 'all' ? category : undefined,
+    volumeId: category === 'sd' ? 'sd' : category === 'internal' ? 'internal' : undefined,
+  });
+
+  const perms = device.devicePermissions ?? {
+    filesystem: 'prompt',
+    media: 'prompt',
+    wallpaper: 'prompt',
+  };
+  const missingPermissions: string[] = [];
+  if (perms.filesystem !== 'granted') missingPermissions.push('Storage / Filesystem');
+  if (perms.media !== 'granted') missingPermissions.push('Media Library');
+  if (perms.wallpaper !== 'granted') missingPermissions.push('Device Wallpaper');
+
+  res.json({
+    device,
+    path: norm.path,
+    volumeId,
+    category,
+    source,
+    entries: filtered,
+    allEntriesCount: entries.length,
+    missingPermissions,
+  });
+});
+
+app.post('/api/devices/:id/fs/folder', (req, res) => {
+  const device = hubStore.getDeviceById(req.params.id);
+  if (!device) {
+    res.status(404).json({ error: 'Device not found.' });
+    return;
+  }
+  const norm = normalizeRemotePath(String(req.body?.parentPath ?? '/'));
+  const folderName = String(req.body?.folderName ?? '').trim();
+  if (!norm.valid || !folderName) {
+    res.status(400).json({ error: 'Valid parentPath and folderName are required.' });
+    return;
+  }
+  const entry = hubStore.createRemoteFolderEntry(device.id, norm.path, folderName);
+  broadcastStateSync();
+  res.json({ entry });
+});
+
+app.post('/api/devices/:id/fs/upload', (req, res) => {
+  try {
+    const device = hubStore.getDeviceById(req.params.id);
+    if (!device) {
+      res.status(404).json({ error: 'Device not found.' });
+      return;
+    }
+    const norm = normalizeRemotePath(String(req.body?.path ?? '/'));
+    const fileName = String(req.body?.fileName ?? '').trim();
+    const mimeType = String(req.body?.mimeType ?? 'application/octet-stream');
+    const base64 = String(req.body?.base64 ?? '');
+    if (!norm.valid || !fileName || !base64) {
+      res.status(400).json({ error: 'Valid path, fileName, and base64 payload are required.' });
+      return;
+    }
+    const buffer = Buffer.from(base64, 'base64');
+    const entry = hubStore.appendStagedRemoteEntry(device.id, norm.path, fileName, mimeType, buffer);
+
+    if (device.id === 'dev-hub-host') {
+      const targetFolder = hubStore.getSnapshot().folders[0]?.id ?? 'fld-home';
+      hubStore.saveUploadedFile({
+        folderId: targetFolder,
+        fileName,
+        mimeType,
+        buffer,
+        uploadedByDeviceId: 'dev-hub-host',
+        targetDeviceId: device.id,
+      });
+    } else {
+      const xfer = hubStore.createTransferRecord({
+        fileName: entry.name,
+        sizeBytes: entry.sizeBytes,
+        sourceDeviceId: 'dev-hub-host',
+        targetDeviceId: device.id,
+        folderId: 'remote-device',
+        direction: 'upload',
+        status: 'completed',
+      });
+      hubStore.updateTransferStatus(xfer.id, 'completed', entry.sizeBytes, 8_400_000);
+      const targetWs = agentSockets.get(device.id);
+      if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+        targetWs.send(
+          JSON.stringify({
+            type: 'remote:fs_push',
+            path: entry.path,
+            fileName: entry.name,
+            mimeType: entry.mimeType,
+            sizeBytes: entry.sizeBytes,
+          }),
+        );
+      }
+    }
+    broadcastStateSync();
+    res.json({ entry });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Remote upload failed.' });
+  }
+});
+
+app.get('/api/devices/:id/fs/download', async (req, res) => {
+  const device = hubStore.getDeviceById(req.params.id);
+  if (!device) {
+    res.status(404).json({ error: 'Device not found.' });
+    return;
+  }
+  const norm = normalizeRemotePath(String(req.query.path ?? '/'));
+  if (!norm.valid || norm.segments.length === 0) {
+    res.status(400).json({ error: 'Valid file path is required.' });
+    return;
+  }
+
+  // 1. Check staged remote files
+  const stagedPath = resolveStagedRemoteFilePath(device.id, norm.path);
+  if (stagedPath) {
+    res.download(stagedPath, path.basename(stagedPath));
+    return;
+  }
+
+  // 2. Check Hub Host shared files
+  if (device.id === 'dev-hub-host') {
+    const snap = hubStore.getSnapshot();
+    const targetName = norm.segments[norm.segments.length - 1];
+    const match = snap.files.find((f) => f.name === targetName);
+    if (match) {
+      const diskPath = hubStore.resolveSharedFilePath(match.folderId, match.storageKey);
+      if (fs.existsSync(diskPath)) {
+        res.download(diskPath, match.name);
+        return;
+      }
+    }
+  }
+
+  // 3. Request live companion over WS RPC
+  if (agentSockets.has(device.id)) {
+    try {
+      const resp = await requestCompanionRpc(device.id, 'remote:fs_fetch', { path: norm.path }, 7000);
+      if (typeof resp.base64 === 'string') {
+        const buf = Buffer.from(resp.base64, 'base64');
+        const fname = sanitizeFileName(String(resp.fileName ?? norm.segments[norm.segments.length - 1]));
+        res.setHeader('Content-Type', String(resp.mimeType ?? 'application/octet-stream'));
+        res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+        res.send(buf);
+        return;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 4. Demo file metadata export when device is a Demo node
+  const { entries } = hubStore.getRemoteEntries(device.id);
+  const demoEntry = entries.find((e) => e.path === norm.path);
+  if (device.isDemo && demoEntry) {
+    if (demoEntry.thumbnailUrl && demoEntry.thumbnailUrl.startsWith('/assets/')) {
+      const assetPath = path.resolve(process.cwd(), 'public', demoEntry.thumbnailUrl.replace(/^\/+/, ''));
+      const publicDir = path.resolve(process.cwd(), 'public');
+      if (assetPath.startsWith(publicDir + path.sep) && fs.existsSync(assetPath)) {
+        res.download(assetPath, demoEntry.name);
+        return;
+      }
+    }
+    const manifest = `Connexis Demo Device File Export\nDevice: ${device.name}\nPath: ${demoEntry.path}\nSize: ${demoEntry.sizeBytes} bytes\nMIME: ${demoEntry.mimeType}\n`;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${sanitizeFileName(demoEntry.name)}"`);
+    res.send(manifest);
+    return;
+  }
+
+  res.status(404).json({ error: 'File content unavailable. Ensure device companion is connected with storage access.' });
+});
+
+app.post('/api/devices/:id/fs/transfer', async (req, res) => {
+  const sourceDevice = hubStore.getDeviceById(req.params.id);
+  if (!sourceDevice) {
+    res.status(404).json({ error: 'Source device not found.' });
+    return;
+  }
+
+  const rawEntries = Array.isArray(req.body?.entries) ? (req.body.entries as RemoteFileEntry[]) : [];
+  if (rawEntries.length === 0) {
+    res.status(400).json({ error: 'Select at least one file or folder to transfer.' });
+    return;
+  }
+
+  const destinationType = String(req.body?.destinationType ?? 'current_pc') as
+    | 'current_pc'
+    | 'device'
+    | 'network_folder'
+    | 'this_device';
+  const targetDeviceId =
+    destinationType === 'network_folder'
+      ? 'dev-hub-host'
+      : destinationType === 'this_device'
+        ? sourceDevice.id
+        : String(req.body?.targetDeviceId ?? 'dev-hub-host');
+  const targetFolderId = String(req.body?.targetFolderId ?? 'fld-home');
+
+  const createdTransfers = [];
+  const downloadUrls: Array<{ name: string; url: string }> = [];
+
+  for (const item of rawEntries.slice(0, 25)) {
+    const cleanName = sanitizeFileName(item.name || 'item');
+    const sizeBytes = Math.max(1024, Number(item.sizeBytes || 0));
+    const direction =
+      destinationType === 'current_pc'
+        ? 'download'
+        : destinationType === 'network_folder'
+          ? 'upload'
+          : 'p2p';
+
+    const xfer = hubStore.createTransferRecord({
+      fileName: item.kind === 'folder' ? `${cleanName} (Folder)` : cleanName,
+      sizeBytes,
+      sourceDeviceId: sourceDevice.id,
+      targetDeviceId,
+      folderId: destinationType === 'network_folder' ? targetFolderId : 'remote-device',
+      direction,
+      status: 'transferring',
+    });
+
+    const simulatedSpeed = Math.round(6_400_000 + Math.random() * 14_000_000);
+    hubStore.updateTransferStatus(xfer.id, 'transferring', Math.round(sizeBytes * 0.35), simulatedSpeed);
+    createdTransfers.push(xfer);
+
+    if (destinationType === 'current_pc' && item.kind === 'file') {
+      downloadUrls.push({
+        name: cleanName,
+        url: `/api/devices/${encodeURIComponent(sourceDevice.id)}/fs/download?path=${encodeURIComponent(item.path)}`,
+      });
+    }
+
+    // Progress and materialize transfer asynchronously with live WS updates
+    setTimeout(async () => {
+      try {
+        const current = hubStore.getSnapshot().transfers.find((t) => t.id === xfer.id);
+        if (!current || current.status === 'cancelled' || current.status === 'paused') return;
+
+        hubStore.updateTransferStatus(
+          xfer.id,
+          'transferring',
+          Math.round(sizeBytes * 0.72),
+          Math.round(simulatedSpeed * 1.12),
+        );
+        broadcastStateSync();
+
+        if (destinationType === 'network_folder' && item.kind === 'file') {
+          let buf: Buffer | null = null;
+          const stagedPath = resolveStagedRemoteFilePath(sourceDevice.id, item.path);
+          if (stagedPath) {
+            buf = fs.readFileSync(stagedPath);
+          } else if (agentSockets.has(sourceDevice.id)) {
+            try {
+              const resp = await requestCompanionRpc(sourceDevice.id, 'remote:fs_fetch', { path: item.path }, 5000);
+              if (typeof resp.base64 === 'string') {
+                buf = Buffer.from(resp.base64, 'base64');
+              }
+            } catch {
+              // ignore timeout
+            }
+          }
+          if (!buf) {
+            buf = Buffer.from(
+              `Transferred from ${sourceDevice.name} (${item.path})\nSize: ${sizeBytes} bytes\n`,
+              'utf-8',
+            );
+          }
+          hubStore.saveUploadedFile({
+            folderId: targetFolderId,
+            fileName: cleanName,
+            mimeType: item.mimeType || 'application/octet-stream',
+            buffer: buf,
+            uploadedByDeviceId: sourceDevice.id,
+            targetDeviceId: 'dev-hub-host',
+          });
+        } else if (destinationType === 'device' && targetDeviceId !== 'dev-hub-host') {
+          const buf = Buffer.from(
+            `Transferred from ${sourceDevice.name} (${item.path})\nSize: ${sizeBytes} bytes\n`,
+            'utf-8',
+          );
+          hubStore.appendStagedRemoteEntry(
+            targetDeviceId,
+            String(req.body?.targetPath ?? '/Downloads'),
+            cleanName,
+            item.mimeType || 'application/octet-stream',
+            buf,
+          );
+          const targetWs = agentSockets.get(targetDeviceId);
+          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+            targetWs.send(
+              JSON.stringify({
+                type: 'file:incoming',
+                fileId: xfer.id,
+                fileName: cleanName,
+                fromDevice: sourceDevice.name,
+              }),
+            );
+          }
+        }
+
+        setTimeout(() => {
+          const latest = hubStore.getSnapshot().transfers.find((t) => t.id === xfer.id);
+          if (!latest || latest.status === 'cancelled' || latest.status === 'paused') return;
+          hubStore.updateTransferStatus(xfer.id, 'completed', sizeBytes, simulatedSpeed);
+          broadcastStateSync();
+        }, 420);
+      } catch {
+        hubStore.updateTransferStatus(xfer.id, 'error');
+        broadcastStateSync();
+      }
+    }, 380);
+  }
+
+  broadcastStateSync();
+  res.json({ transfers: createdTransfers, downloadUrls });
 });
 
 // --- Shared Folders & Files ---
@@ -925,6 +1439,14 @@ async function startServer() {
             isDemo: false,
             issueCredential: !devId,
           });
+          hubStore.updateDeviceCapabilities(device.id, {
+            deviceModel: typeof msg.deviceModel === 'string' ? msg.deviceModel : undefined,
+            osVersion: typeof msg.osVersion === 'string' ? msg.osVersion : undefined,
+            memoryTotalBytes:
+              typeof msg.memoryTotalBytes === 'number' ? msg.memoryTotalBytes : undefined,
+            memoryAvailableBytes:
+              typeof msg.memoryAvailableBytes === 'number' ? msg.memoryAvailableBytes : undefined,
+          });
           boundDeviceId = device.id;
           agentSockets.set(device.id, ws);
           ws.send(JSON.stringify({ type: 'agent:registered', deviceId: device.id }));
@@ -951,8 +1473,42 @@ async function startServer() {
             memoryUsage: typeof msg.memoryUsage === 'number' ? msg.memoryUsage : null,
             uploadMbps: typeof msg.uploadMbps === 'number' ? msg.uploadMbps : 0.2,
             downloadMbps: typeof msg.downloadMbps === 'number' ? msg.downloadMbps : 0.4,
+            storageUsedBytes:
+              typeof msg.storageUsedBytes === 'number' ? msg.storageUsedBytes : undefined,
+            storageTotalBytes:
+              typeof msg.storageTotalBytes === 'number' ? msg.storageTotalBytes : undefined,
+          });
+          hubStore.updateDeviceCapabilities(boundDeviceId, {
+            deviceModel: typeof msg.deviceModel === 'string' ? msg.deviceModel : undefined,
+            osVersion: typeof msg.osVersion === 'string' ? msg.osVersion : undefined,
+            memoryTotalBytes:
+              typeof msg.memoryTotalBytes === 'number' ? msg.memoryTotalBytes : undefined,
+            memoryAvailableBytes:
+              typeof msg.memoryAvailableBytes === 'number' ? msg.memoryAvailableBytes : undefined,
+            batteryLevel: typeof msg.batteryLevel === 'number' ? msg.batteryLevel : undefined,
+            batteryCharging:
+              typeof msg.batteryCharging === 'boolean' ? msg.batteryCharging : undefined,
           });
           broadcastStateSync();
+        } else if (type === 'remote:fs_index' && boundDeviceId) {
+          if (Array.isArray(msg.entries)) {
+            hubStore.setDeviceRemoteIndex(
+              boundDeviceId,
+              msg.entries as RemoteFileEntry[],
+              Array.isArray(msg.storageVolumes) ? (msg.storageVolumes as never) : undefined,
+            );
+            broadcastStateSync();
+          }
+        } else if (
+          (type === 'remote:fs_list_result' || type === 'remote:fs_fetch_result') &&
+          typeof msg.requestId === 'string'
+        ) {
+          const pending = pendingFsRequests.get(msg.requestId);
+          if (pending) {
+            clearTimeout(pending.timer);
+            pendingFsRequests.delete(msg.requestId);
+            pending.resolve(msg);
+          }
         } else if (type === 'agent:security_telemetry' && boundDeviceId) {
           hubStore.recordCompanionTelemetry(boundDeviceId, {
             ports: Array.isArray(msg.ports) ? msg.ports : undefined,

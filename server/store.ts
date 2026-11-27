@@ -22,8 +22,10 @@ import type {
   NetworkDevice,
   NetworkSnapshot,
   PortConnection,
+  RemoteFileEntry,
   RemotePermissions,
   RemoteSession,
+  RemoteStorageVolume,
   SecurityAgent,
   SecurityEvent,
   SharedFile,
@@ -31,6 +33,14 @@ import type {
   WatchedThreat,
   WirelessLink,
 } from '../src/lib/types.ts';
+import {
+  applyDefaultDemoCapabilities,
+  buildDemoDeviceEntries,
+  buildHubHostEntries,
+  ensureRemoteFsDirs,
+  removeDeviceWallpaperFile,
+  saveStagedRemoteFile,
+} from './remoteFs.ts';
 import {
   buildAttackTrace,
   buildDeviceTelemetrySnapshot,
@@ -465,12 +475,15 @@ class HubStore {
   private sessionSigningSecret: string;
   private companionPorts = new Map<string, PortConnection[]>();
   private companionWireless = new Map<string, WirelessLink>();
+  private remoteFsIndex = new Map<string, RemoteFileEntry[]>();
+  private stagedRemoteEntries = new Map<string, RemoteFileEntry[]>();
   private extraDynamicConnections: PortConnection[] = [];
   private onSecurityAlert?: (evt: SecurityEvent) => void;
 
   constructor() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.mkdirSync(SHARED_ROOT, { recursive: true });
+    ensureRemoteFsDirs();
     this.sessionSigningSecret =
       process.env.HUB_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
@@ -534,9 +547,10 @@ class HubStore {
   }
 
   getSnapshot(): NetworkSnapshot {
-    const visibleDevices = this.state.settings.showDemoDevices
+    const rawVisibleDevices = this.state.settings.showDemoDevices
       ? this.state.devices
       : this.state.devices.filter((d) => !d.isDemo);
+    const visibleDevices = rawVisibleDevices.map((d) => applyDefaultDemoCapabilities(d));
 
     const { portConnections, wirelessLinks } = buildDeviceTelemetrySnapshot(
       visibleDevices,
@@ -953,6 +967,9 @@ class HubStore {
     if (idx === -1) return false;
     const [removed] = this.state.devices.splice(idx, 1);
     delete this.state.deviceCredentials[deviceId];
+    this.remoteFsIndex.delete(deviceId);
+    this.stagedRemoteEntries.delete(deviceId);
+    removeDeviceWallpaperFile(deviceId);
     this.addSecurityEvent({
       severity: 'info',
       category: 'policy',
@@ -962,6 +979,162 @@ class HubStore {
     });
     this.persist();
     return true;
+  }
+
+  getDeviceById(deviceId: string): NetworkDevice | undefined {
+    const dev = this.state.devices.find((d) => d.id === deviceId);
+    return dev ? applyDefaultDemoCapabilities(dev) : undefined;
+  }
+
+  updateDeviceCapabilities(
+    deviceId: string,
+    patch: {
+      deviceModel?: string | null;
+      osVersion?: string | null;
+      memoryTotalBytes?: number | null;
+      memoryAvailableBytes?: number | null;
+      memoryUsage?: number | null;
+      batteryLevel?: number | null;
+      batteryCharging?: boolean | null;
+      storageUsedBytes?: number | null;
+      storageTotalBytes?: number | null;
+      wallpaperUrl?: string | null;
+      devicePermissions?: Partial<NonNullable<NetworkDevice['devicePermissions']>>;
+      storageVolumes?: RemoteStorageVolume[];
+    },
+  ): NetworkDevice | null {
+    const dev = this.state.devices.find((d) => d.id === deviceId);
+    if (!dev) return null;
+    if (patch.deviceModel !== undefined) dev.deviceModel = patch.deviceModel;
+    if (patch.osVersion !== undefined) dev.osVersion = patch.osVersion;
+    if (patch.memoryTotalBytes !== undefined) dev.memoryTotalBytes = patch.memoryTotalBytes;
+    if (patch.memoryAvailableBytes !== undefined) dev.memoryAvailableBytes = patch.memoryAvailableBytes;
+    if (patch.memoryUsage !== undefined) dev.memoryUsage = patch.memoryUsage;
+    if (patch.batteryLevel !== undefined) dev.batteryLevel = patch.batteryLevel;
+    if (patch.batteryCharging !== undefined) dev.batteryCharging = patch.batteryCharging;
+    if (patch.storageUsedBytes !== undefined) dev.storageUsedBytes = patch.storageUsedBytes;
+    if (patch.storageTotalBytes !== undefined) dev.storageTotalBytes = patch.storageTotalBytes;
+    if (patch.wallpaperUrl !== undefined) dev.wallpaperUrl = patch.wallpaperUrl;
+    if (patch.storageVolumes !== undefined) dev.storageVolumes = patch.storageVolumes;
+    if (patch.devicePermissions) {
+      dev.devicePermissions = {
+        filesystem: dev.devicePermissions?.filesystem ?? 'prompt',
+        media: dev.devicePermissions?.media ?? 'prompt',
+        wallpaper: dev.devicePermissions?.wallpaper ?? 'prompt',
+        ...patch.devicePermissions,
+      };
+    }
+    dev.lastSeenAt = new Date().toISOString();
+    this.persist();
+    return applyDefaultDemoCapabilities(dev);
+  }
+
+  updateDevicePreferences(
+    deviceId: string,
+    patch: { autoSync?: boolean; notifyOnTransfer?: boolean },
+  ): NetworkDevice | null {
+    const dev = this.state.devices.find((d) => d.id === deviceId);
+    if (!dev) return null;
+    if (typeof patch.autoSync === 'boolean') dev.autoSync = patch.autoSync;
+    if (typeof patch.notifyOnTransfer === 'boolean') dev.notifyOnTransfer = patch.notifyOnTransfer;
+    this.persist();
+    return applyDefaultDemoCapabilities(dev);
+  }
+
+  setDeviceRemoteIndex(
+    deviceId: string,
+    entries: RemoteFileEntry[],
+    storageVolumes?: RemoteStorageVolume[],
+  ): void {
+    this.remoteFsIndex.set(deviceId, entries.slice(0, 1500));
+    const dev = this.state.devices.find((d) => d.id === deviceId);
+    if (dev) {
+      dev.devicePermissions = {
+        filesystem: 'granted',
+        media: 'granted',
+        wallpaper: dev.devicePermissions?.wallpaper ?? 'prompt',
+      };
+      if (storageVolumes && storageVolumes.length > 0) {
+        dev.storageVolumes = storageVolumes;
+      }
+      dev.lastSeenAt = new Date().toISOString();
+      this.persist();
+    }
+  }
+
+  appendStagedRemoteEntry(
+    deviceId: string,
+    folderPath: string,
+    fileName: string,
+    mimeType: string,
+    buffer: Buffer,
+  ): RemoteFileEntry {
+    const entry = saveStagedRemoteFile(deviceId, folderPath, fileName, mimeType, buffer);
+    const list = this.stagedRemoteEntries.get(deviceId) ?? [];
+    const filtered = list.filter((e) => e.path !== entry.path);
+    filtered.unshift(entry);
+    this.stagedRemoteEntries.set(deviceId, filtered);
+    return entry;
+  }
+
+  createRemoteFolderEntry(
+    deviceId: string,
+    parentPath: string,
+    folderName: string,
+  ): RemoteFileEntry {
+    const cleanName = sanitizeFileName(folderName);
+    const base = parentPath === '/' ? '' : parentPath.replace(/\/$/, '');
+    const remotePath = `${base}/${cleanName}`;
+    const entry: RemoteFileEntry = {
+      id: `dir-${crypto.randomUUID().slice(0, 8)}`,
+      name: cleanName,
+      path: remotePath,
+      kind: 'folder',
+      sizeBytes: 0,
+      mimeType: 'inode/directory',
+      modifiedAt: new Date().toISOString(),
+      volumeId: 'internal',
+      category: 'internal',
+      itemCount: 0,
+    };
+    const staged = this.stagedRemoteEntries.get(deviceId) ?? [];
+    staged.unshift(entry);
+    this.stagedRemoteEntries.set(deviceId, staged);
+    return entry;
+  }
+
+  getRemoteEntries(deviceId: string): {
+    entries: RemoteFileEntry[];
+    source: 'live_companion' | 'hub_host' | 'demo' | 'permission_required';
+  } {
+    const dev = this.getDeviceById(deviceId);
+    if (!dev) {
+      return { entries: [], source: 'permission_required' };
+    }
+    const staged = this.stagedRemoteEntries.get(deviceId) ?? [];
+    if (deviceId === 'dev-hub-host') {
+      return {
+        entries: [...staged, ...buildHubHostEntries(this.state.folders, this.state.files)],
+        source: 'hub_host',
+      };
+    }
+    const live = this.remoteFsIndex.get(deviceId);
+    if (live && live.length > 0) {
+      return {
+        entries: [...staged, ...live],
+        source: 'live_companion',
+      };
+    }
+    if (dev.isDemo) {
+      return {
+        entries: [...staged, ...buildDemoDeviceEntries(deviceId)],
+        source: 'demo',
+      };
+    }
+    if (staged.length > 0) {
+      return { entries: staged, source: 'live_companion' };
+    }
+    return { entries: [], source: 'permission_required' };
   }
 
   createSharedFolder(input: {
@@ -1131,12 +1304,20 @@ class HubStore {
     return transfer;
   }
 
-  updateTransferStatus(transferId: string, status: FileTransfer['status'], bytesTransferred?: number): FileTransfer | null {
+  updateTransferStatus(
+    transferId: string,
+    status: FileTransfer['status'],
+    bytesTransferred?: number,
+    speedBytesPerSec?: number,
+  ): FileTransfer | null {
     const xfer = this.state.transfers.find((t) => t.id === transferId);
     if (!xfer) return null;
     xfer.status = status;
     if (typeof bytesTransferred === 'number') {
       xfer.bytesTransferred = Math.min(xfer.sizeBytes, bytesTransferred);
+    }
+    if (typeof speedBytesPerSec === 'number') {
+      xfer.speedBytesPerSec = Math.max(0, Math.round(speedBytesPerSec));
     }
     if (status === 'completed') {
       xfer.bytesTransferred = xfer.sizeBytes;

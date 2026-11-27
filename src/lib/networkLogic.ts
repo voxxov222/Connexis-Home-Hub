@@ -7,6 +7,8 @@ import type {
   NetworkDevice,
   NotificationPreferences,
   PortConnection,
+  RemoteCategoryId,
+  RemoteFileEntry,
   RemoteSession,
   SecurityEvent,
   SharedFile,
@@ -489,5 +491,205 @@ export function classifyPortTrafficIntensity(input: {
     trafficAnomaly: 'normal',
   };
 }
+
+export interface HeatmapConnectionLink {
+  key: string;
+  primaryConnId: string;
+  protocol: PortConnection['protocol'];
+  localPort: number;
+  portLabel: string;
+  serviceLabel: string;
+  deviceName: string;
+  sourceIp: string;
+  sourceLabel: string;
+  riskTier: 'critical' | 'warning' | 'normal';
+  trafficAnomaly: PortConnection['trafficAnomaly'];
+  txKbps: number;
+  rxKbps: number;
+  totalKbps: number;
+  bandwidthIntensity: number;
+  socketCount: number;
+  reason?: string;
+}
+
+export function buildPortHeatmapModel(
+  connections: PortConnection[],
+  opts?: { riskFilter?: 'all' | 'elevated_plus' | 'critical_only'; maxRows?: number },
+): HeatmapConnectionLink[] {
+  const maxRows = opts?.maxRows ?? 10;
+  const riskFilter = opts?.riskFilter ?? 'all';
+  const buckets = new Map<string, HeatmapConnectionLink>();
+
+  for (const conn of connections) {
+    const riskTier: HeatmapConnectionLink['riskTier'] =
+      conn.trafficAnomaly === 'exfiltration_suspected' || conn.riskLevel === 'suspicious'
+        ? 'critical'
+        : conn.trafficAnomaly === 'spike' || conn.riskLevel === 'elevated'
+          ? 'warning'
+          : 'normal';
+
+    if (riskFilter === 'critical_only' && riskTier !== 'critical') continue;
+    if (riskFilter === 'elevated_plus' && riskTier === 'normal') continue;
+
+    const hasRemotePeer =
+      Boolean(conn.remoteAddress) &&
+      conn.remoteAddress !== '0.0.0.0' &&
+      conn.remoteAddress !== '::';
+    const sourceIp = hasRemotePeer ? conn.remoteAddress : conn.localAddress;
+    const sourceLabel = hasRemotePeer ? conn.remoteAddress : `${conn.deviceName} (${conn.state})`;
+    const key = `${conn.protocol}:${conn.localPort}:${conn.deviceId}:${sourceIp}:${riskTier}`;
+    const totalKbps = conn.txKbps + conn.rxKbps;
+
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.txKbps += conn.txKbps;
+      existing.rxKbps += conn.rxKbps;
+      existing.totalKbps += totalKbps;
+      existing.bandwidthIntensity = Math.max(existing.bandwidthIntensity, conn.bandwidthIntensity);
+      existing.socketCount += 1;
+      if (!existing.reason && (conn.anomalyReason || conn.riskReason)) {
+        existing.reason = conn.anomalyReason || conn.riskReason;
+      }
+    } else {
+      buckets.set(key, {
+        key,
+        primaryConnId: conn.id,
+        protocol: conn.protocol,
+        localPort: conn.localPort,
+        portLabel: `${conn.protocol} :${conn.localPort}`,
+        serviceLabel: conn.serviceLabel,
+        deviceName: conn.deviceName,
+        sourceIp,
+        sourceLabel,
+        riskTier,
+        trafficAnomaly: conn.trafficAnomaly,
+        txKbps: conn.txKbps,
+        rxKbps: conn.rxKbps,
+        totalKbps,
+        bandwidthIntensity: conn.bandwidthIntensity,
+        socketCount: 1,
+        reason: conn.anomalyReason || conn.riskReason,
+      });
+    }
+  }
+
+  const tierWeight = (t: HeatmapConnectionLink['riskTier']) =>
+    t === 'critical' ? 3 : t === 'warning' ? 2 : 1;
+
+  return Array.from(buckets.values())
+    .sort((a, b) => {
+      const tw = tierWeight(b.riskTier) - tierWeight(a.riskTier);
+      if (tw !== 0) return tw;
+      return b.totalKbps - a.totalKbps;
+    })
+    .slice(0, maxRows);
+}
+
+export function normalizeRemotePath(rawPath: string): {
+  valid: boolean;
+  path: string;
+  segments: string[];
+} {
+  const input = (rawPath || '/').trim().replace(/\\/g, '/');
+  if (input.includes('\0')) {
+    return { valid: false, path: '/', segments: [] };
+  }
+  const rawSegments = input.split('/').filter((s) => s.length > 0);
+  for (const seg of rawSegments) {
+    if (seg === '..' || seg === '.') {
+      return { valid: false, path: '/', segments: [] };
+    }
+  }
+  const normalized = '/' + rawSegments.join('/');
+  return {
+    valid: true,
+    path: normalized,
+    segments: rawSegments,
+  };
+}
+
+export function getParentRemotePath(currentPath: string): string {
+  const norm = normalizeRemotePath(currentPath);
+  if (!norm.valid || norm.segments.length <= 1) return '/';
+  return '/' + norm.segments.slice(0, -1).join('/');
+}
+
+export function filterAndSortRemoteEntries(
+  entries: RemoteFileEntry[],
+  opts?: {
+    query?: string;
+    folderPath?: string;
+    category?: RemoteCategoryId | 'all';
+    volumeId?: string;
+  },
+): RemoteFileEntry[] {
+  const query = (opts?.query ?? '').trim().toLowerCase();
+  const folderPath = opts?.folderPath ? normalizeRemotePath(opts.folderPath).path : undefined;
+  const category = opts?.category;
+  const volumeId = opts?.volumeId;
+
+  return entries
+    .filter((entry) => {
+      if (volumeId && entry.volumeId !== volumeId) return false;
+      if (category && category !== 'all' && entry.category !== category) {
+        // When browsing an explicit nested folder inside internal/sd, match parent folder path
+        if (!folderPath || folderPath === '/') return false;
+      }
+      if (folderPath !== undefined) {
+        if (query) {
+          // Search across the current folder subtree when query is entered
+          const prefix = folderPath === '/' ? '/' : folderPath + '/';
+          if (folderPath !== '/' && entry.path !== folderPath && !entry.path.startsWith(prefix)) {
+            return false;
+          }
+        } else {
+          // Direct children of folderPath
+          const lastSlash = entry.path.lastIndexOf('/');
+          const parent = lastSlash <= 0 ? '/' : entry.path.slice(0, lastSlash);
+          if (parent !== folderPath) return false;
+        }
+      }
+      if (query && !entry.name.toLowerCase().includes(query) && !entry.path.toLowerCase().includes(query)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    });
+}
+
+export function summarizeRemoteSelection(
+  entries: RemoteFileEntry[],
+  selectedIds: string[],
+): {
+  count: number;
+  fileCount: number;
+  folderCount: number;
+  totalBytes: number;
+} {
+  const idSet = new Set(selectedIds);
+  let count = 0;
+  let fileCount = 0;
+  let folderCount = 0;
+  let totalBytes = 0;
+  for (const entry of entries) {
+    if (!idSet.has(entry.id)) continue;
+    count += 1;
+    if (entry.kind === 'folder') folderCount += 1;
+    else fileCount += 1;
+    totalBytes += Math.max(0, entry.sizeBytes || 0);
+  }
+  return { count, fileCount, folderCount, totalBytes };
+}
+
+export function formatTransferSpeed(bytesPerSec: number | null | undefined): string {
+  if (!bytesPerSec || bytesPerSec <= 0 || Number.isNaN(bytesPerSec)) {
+    return '0 B/s';
+  }
+  return `${formatBytes(bytesPerSec)}/s`;
+}
+
 
 
