@@ -1,0 +1,539 @@
+{
+  "settings": {
+    "hubName": "Connexis Home Hub",
+    "localDomain": "connexis.local",
+    "routerGatewayIp": "169.254.8.1",
+    "subnetCidr": "169.254.8.0/24",
+    "remoteAccessEnabled": true,
+    "autoApproveKnownSubnets": false,
+    "requireExplicitRemoteAuth": true,
+    "encryptionMode": "TLS 1.3 + AES-256-GCM",
+    "showDemoDevices": true,
+    "adminClaimed": false
+  },
+  "adminPasswordHash": null,
+  "adminPasswordSalt": null,
+  "devices": [
+    {
+      "id": "dev-hub-host",
+      "name": "Connexis Hub (localhost)",
+      "hostname": "localhost",
+      "os": "Linux",
+      "category": "computer",
+      "ipAddress": "169.254.8.1",
+      "discoveryMethod": "agent",
+      "status": "online",
+      "trustState": "trusted",
+      "connectionQuality": "excellent",
+      "latencyMs": 1,
+      "uploadMbps": 0.4,
+      "downloadMbps": 0.8,
+      "cpuUsage": 14,
+      "memoryUsage": 7,
+      "storageUsedBytes": 19327352832,
+      "storageTotalBytes": 274877906944,
+      "agentConnected": true,
+      "remoteControlAuthorized": false,
+      "encryptionProtocol": "TLS 1.3 / WSS",
+      "isDemo": false,
+      "lastSeenAt": "2026-11-27T12:55:16.079Z",
+      "sharedFolderIds": [
+        "fld-home",
+        "fld-media",
+        "fld-backups"
+      ]
+    },
+    {
+      "id": "dev-demo-win11",
+      "name": "Studio Desktop (Demo)",
+      "hostname": "studio-pc.local",
+      "os": "Windows 11",
+      "category": "computer",
+      "ipAddress": "192.168.1.14",
+      "macAddress": "A4:83:E7:21:90:1B",
+      "discoveryMethod": "demo",
+      "status": "online",
+      "trustState": "trusted",
+      "connectionQuality": "excellent",
+      "latencyMs": 4,
+      "uploadMbps": 18.4,
+      "downloadMbps": 64.2,
+      "cpuUsage": 27,
+      "memoryUsage": 54,
+      "storageUsedBytes": 442381631488,
+      "storageTotalBytes": 1099511627776,
+      "agentConnected": true,
+      "remoteControlAuthorized": true,
+      "encryptionProtocol": "TLS 1.3 / WSS",
+      "isDemo": true,
+      "lastSeenAt": "2026-11-27T12:55:16.079Z",
+      "sharedFolderIds": [
+        "fld-home",
+        "fld-backups"
+      ]
+    },
+    {
+      "id": "dev-demo-mac",
+      "name": "MacBook Pro 14 (Demo)",
+      "hostname": "alex-mbp.local",
+      "os": "macOS",
+      "category": "computer",
+      "ipAddress": "192.168.1.22",
+      "macAddress": "3C:22:FB:44:10:8C",
+      "discoveryMethod": "demo",
+      "status": "online",
+      "trustState": "trusted",
+      "connectionQuality": "good",
+      "latencyMs": 14,
+      "uploadMbps": 6.1,
+      "downloadMbps": 22.8,
+      "cpuUsage": 19,
+      "memoryUsage": 61,
+      "storageUsedBytes": 300647710720,
+      "storageTotalBytes": 549755813888,
+      "agentConnected": true,
+      "remoteControlAuthorized": true,
+      "encryptionProtocol": "TLS 1.3 / WSS",
+      "isDemo": true,
+      "lastSeenAt": "2026-11-27T12:55:16.079Z",
+      "sharedFolderIds": [
+        "fld-home",
+        "fld-media"
+      ]
+    },
+    {
+      "id": "dev-demo-android",
+      "name": "Pixel 9 Pro (Demo)",
+      "hostname": "pixel-9-pro.local",
+      "os": "Android",
+      "category": "mobile",
+      "ipAddress": "192.168.1.35",
+      "macAddress": "DC:A6:32:7A:09:4E",
+      "discoveryMethod": "demo",
+      "status": "online",
+      "trustState": "trusted",
+      "connectionQuality": "good",
+      "latencyMs": 19,
+      "uploadMbps": 3.2,
+      "downloadMbps": 11.5,
+      "cpuUsage": 16,
+      "memoryUsage": 49,
+      "storageUsedBytes": 100931731456,
+      "storageTotalBytes": 274877906944,
+      "agentConnected": true,
+      "remoteControlAuthorized": false,
+      "encryptionProtocol": "TLS 1.3 / WSS",
+      "isDemo": true,
+      "lastSeenAt": "2026-11-27T12:55:16.079Z",
+      "sharedFolderIds": [
+        "fld-media"
+      ]
+    },
+    {
+      "id": "dev-demo-nas",
+      "name": "Vault NAS 4-Bay (Demo)",
+      "hostname": "vault-nas.local",
+      "os": "NAS",
+      "category": "storage",
+      "ipAddress": "192.168.1.50",
+      "macAddress": "00:11:32:9C:55:2A",
+      "discoveryMethod": "demo",
+      "status": "online",
+      "trustState": "trusted",
+      "connectionQuality": "excellent",
+      "latencyMs": 2,
+      "uploadMbps": 42,
+      "downloadMbps": 14.2,
+      "cpuUsage": 12,
+      "memoryUsage": 38,
+      "storageUsedBytes": 3738339534438.4,
+      "storageTotalBytes": 8796093022208,
+      "agentConnected": true,
+      "remoteControlAuthorized": false,
+      "encryptionProtocol": "TLS 1.3 / WSS",
+      "isDemo": true,
+      "lastSeenAt": "2026-11-27T12:55:16.079Z",
+      "sharedFolderIds": [
+        "fld-home",
+        "fld-media",
+        "fld-backups"
+      ]
+    },
+    {
+      "id": "dev-demo-guest",
+      "name": "Living Room Tablet (Demo)",
+      "hostname": "tablet-livingroom.local",
+      "os": "iOS",
+      "category": "mobile",
+      "ipAddress": "192.168.1.64",
+      "discoveryMethod": "demo",
+      "status": "idle",
+      "trustState": "pending",
+      "connectionQuality": "fair",
+      "latencyMs": 41,
+      "uploadMbps": 0.4,
+      "downloadMbps": 1.8,
+      "cpuUsage": null,
+      "memoryUsage": null,
+      "storageUsedBytes": 45097156608,
+      "storageTotalBytes": 137438953472,
+      "agentConnected": false,
+      "remoteControlAuthorized": false,
+      "encryptionProtocol": "Pending",
+      "isDemo": true,
+      "lastSeenAt": "2026-11-27T12:55:16.079Z",
+      "sharedFolderIds": []
+    },
+    {
+      "id": "dev-05d808f9",
+      "name": "vca",
+      "hostname": "vca.local",
+      "os": "Android",
+      "category": "mobile",
+      "ipAddress": "192.168.1.90",
+      "discoveryMethod": "qr",
+      "status": "online",
+      "trustState": "trusted",
+      "connectionQuality": "excellent",
+      "latencyMs": 8,
+      "uploadMbps": 0.2,
+      "downloadMbps": 0.5,
+      "cpuUsage": null,
+      "memoryUsage": null,
+      "storageUsedBytes": null,
+      "storageTotalBytes": null,
+      "agentConnected": true,
+      "remoteControlAuthorized": false,
+      "encryptionProtocol": "TLS 1.3 / WSS",
+      "isDemo": false,
+      "lastSeenAt": "2026-11-27T13:52:37.685Z",
+      "sharedFolderIds": [
+        "fld-home"
+      ]
+    }
+  ],
+  "folders": [
+    {
+      "id": "fld-home",
+      "name": "Home Shared",
+      "description": "Cross-device dropbox for documents, installers, and notes.",
+      "ownerDeviceId": "dev-hub-host",
+      "allowedDeviceIds": [
+        "dev-hub-host",
+        "dev-demo-win11",
+        "dev-demo-mac",
+        "dev-demo-nas"
+      ],
+      "accessLevel": "read-write",
+      "createdAt": "2026-11-27T12:55:16.079Z"
+    },
+    {
+      "id": "fld-media",
+      "name": "Family Media Library",
+      "description": "Authorized photos, video clips, and ambient audio across devices.",
+      "ownerDeviceId": "dev-demo-nas",
+      "allowedDeviceIds": [
+        "dev-hub-host",
+        "dev-demo-mac",
+        "dev-demo-android",
+        "dev-demo-nas"
+      ],
+      "accessLevel": "read-write",
+      "createdAt": "2026-11-27T12:55:16.079Z"
+    },
+    {
+      "id": "fld-backups",
+      "name": "Workstation Backups",
+      "description": "Automated snapshots and configuration archives.",
+      "ownerDeviceId": "dev-demo-nas",
+      "allowedDeviceIds": [
+        "dev-hub-host",
+        "dev-demo-win11",
+        "dev-demo-nas"
+      ],
+      "accessLevel": "read",
+      "createdAt": "2026-11-27T12:55:16.079Z"
+    },
+    {
+      "id": "fld-360a7833",
+      "name": "vca",
+      "description": "team",
+      "ownerDeviceId": "dev-hub-host",
+      "allowedDeviceIds": [
+        "dev-hub-host",
+        "dev-demo-win11",
+        "dev-demo-mac",
+        "dev-demo-android",
+        "dev-demo-nas"
+      ],
+      "accessLevel": "read-write",
+      "createdAt": "2026-11-27T13:36:54.436Z"
+    }
+  ],
+  "files": [
+    {
+      "id": "file-72ef6884",
+      "folderId": "fld-360a7833",
+      "name": "vca-card-rayquaza-ex.gif",
+      "mimeType": "image/gif",
+      "sizeBytes": 1566221,
+      "uploadedByDeviceId": "dev-hub-host",
+      "storageKey": "1795786648470-vca-card-rayquaza-ex.gif",
+      "createdAt": "2026-11-27T13:37:28.472Z",
+      "mediaType": "image"
+    },
+    {
+      "id": "file-welcome",
+      "folderId": "fld-home",
+      "name": "Welcome-to-Connexis.md",
+      "mimeType": "text/markdown",
+      "sizeBytes": 374,
+      "uploadedByDeviceId": "dev-hub-host",
+      "storageKey": "Welcome-to-Connexis.md",
+      "createdAt": "2026-11-27T12:55:16.079Z",
+      "mediaType": "document"
+    },
+    {
+      "id": "file-host-profile",
+      "folderId": "fld-backups",
+      "name": "Network-Host-Profile.txt",
+      "mimeType": "text/plain",
+      "sizeBytes": 193,
+      "uploadedByDeviceId": "dev-hub-host",
+      "storageKey": "Network-Host-Profile.txt",
+      "createdAt": "2026-11-27T12:55:16.079Z",
+      "mediaType": "document"
+    },
+    {
+      "id": "file-mesh-svg",
+      "folderId": "fld-media",
+      "name": "Network-Mesh-Card.svg",
+      "mimeType": "image/svg+xml",
+      "sizeBytes": 709,
+      "uploadedByDeviceId": "dev-demo-mac",
+      "storageKey": "Network-Mesh-Card.svg",
+      "createdAt": "2026-11-27T12:55:16.079Z",
+      "mediaType": "image"
+    }
+  ],
+  "transfers": [
+    {
+      "id": "xfer-bf7768a4",
+      "fileName": "vca-card-rayquaza-ex.gif",
+      "sizeBytes": 1566221,
+      "bytesTransferred": 1566221,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-360a7833",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T13:37:28.472Z",
+      "completedAt": "2026-11-27T13:37:28.472Z"
+    },
+    {
+      "id": "xfer-95143310",
+      "fileName": "vca-card-rayquaza-ex.gif",
+      "sizeBytes": 1566221,
+      "bytesTransferred": 1566221,
+      "sourceDeviceId": "dev-hub-host",
+      "targetDeviceId": "dev-hub-host",
+      "folderId": "fld-360a7833",
+      "status": "completed",
+      "direction": "upload",
+      "startedAt": "2026-11-27T13:37:15.133Z",
+      "completedAt": "2026-11-27T13:37:28.472Z"
+    }
+  ],
+  "remoteSessions": [],
+  "securityEvents": [
+    {
+      "id": "sec-7a2c384b",
+      "timestamp": "2026-11-27T13:52:48.257Z",
+      "severity": "info",
+      "category": "policy",
+      "title": "Device Removed: Galaxy S25 Ultra",
+      "description": "Device (192.168.1.91) removed from network hub.",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-40f74120",
+      "timestamp": "2026-11-27T13:52:47.010Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Device Enrolled: Galaxy S25 Ultra",
+      "description": "Connected via QR (192.168.1.91). Trust state: trusted.",
+      "deviceId": "dev-49e55b98",
+      "actor": "Enrollment Service"
+    },
+    {
+      "id": "sec-9a4a5061",
+      "timestamp": "2026-11-27T13:52:32.676Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Device Enrolled: vca",
+      "description": "Connected via QR (192.168.1.90). Trust state: trusted.",
+      "deviceId": "dev-05d808f9",
+      "actor": "Enrollment Service"
+    },
+    {
+      "id": "sec-d7cff8b7",
+      "timestamp": "2026-11-27T13:52:29.680Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-932099f5",
+      "timestamp": "2026-11-27T13:51:31.947Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-5b75015a",
+      "timestamp": "2026-11-27T13:51:05.667Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-7f117b34",
+      "timestamp": "2026-11-27T13:48:19.762Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-732e2ede",
+      "timestamp": "2026-11-27T13:43:12.435Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Pairing Token Generated",
+      "description": "Single-use enrollment token issued for Personal Device (15 min TTL).",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-0708c29a",
+      "timestamp": "2026-11-27T13:36:54.436Z",
+      "severity": "info",
+      "category": "file_share",
+      "title": "Shared Folder Created: vca",
+      "description": "Access level read-write, 5 authorized devices.",
+      "actor": "Administrator"
+    },
+    {
+      "id": "sec-38519efc",
+      "timestamp": "2026-11-27T13:36:29.017Z",
+      "severity": "info",
+      "category": "network_scan",
+      "title": "Local Network Discovery Completed",
+      "description": "No external multicast peers responded from this host network (expected inside isolated cloud containers). Use the Companion Agent or QR pairing to connect devices across networks.",
+      "actor": "Discovery Engine"
+    },
+    {
+      "id": "sec-1",
+      "timestamp": "2026-11-27T12:55:16.079Z",
+      "severity": "info",
+      "category": "enrollment",
+      "title": "Hub Host Initialized",
+      "description": "Connexis Hub host localhost (169.254.8.1) active on 169.254.8.0/24.",
+      "deviceId": "dev-hub-host",
+      "actor": "System"
+    },
+    {
+      "id": "sec-2",
+      "timestamp": "2026-11-27T12:55:16.079Z",
+      "severity": "warning",
+      "category": "network_scan",
+      "title": "Device awaiting trust approval",
+      "description": "Living Room Tablet (Demo) is marked Pending until approved by the hub administrator.",
+      "deviceId": "dev-demo-guest",
+      "actor": "Discovery Engine"
+    }
+  ],
+  "automations": [
+    {
+      "id": "auto-1",
+      "name": "Auto-backup incoming Home Shared files",
+      "enabled": true,
+      "triggerType": "file_uploaded",
+      "conditionLabel": "When file lands in Home Shared",
+      "actionType": "backup_nas",
+      "targetDeviceId": "dev-demo-nas",
+      "targetFolderId": "fld-backups",
+      "runCount": 2,
+      "lastRunAt": "2026-11-27T13:37:28.472Z"
+    },
+    {
+      "id": "auto-2",
+      "name": "Audit unknown devices joining LAN",
+      "enabled": true,
+      "triggerType": "unknown_device",
+      "conditionLabel": "Trust state is Pending",
+      "actionType": "notify_user",
+      "runCount": 1,
+      "lastRunAt": "2026-11-27T12:55:16.079Z"
+    }
+  ],
+  "automationRuns": [
+    {
+      "id": "run-dd58d444",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Triggered automatically on file uploaded.",
+      "executedAt": "2026-11-27T13:37:28.472Z"
+    },
+    {
+      "id": "run-init-1",
+      "ruleId": "auto-1",
+      "ruleName": "Auto-backup incoming Home Shared files",
+      "status": "success",
+      "summary": "Verified backup target Vault NAS 4-Bay (Demo).",
+      "executedAt": "2026-11-27T12:55:16.079Z"
+    }
+  ],
+  "deviceCredentials": {
+    "dev-05d808f9": "75e849580bb9947fb9780c413cf226b7242dcb8c500a5a7e"
+  },
+  "enrollmentTokens": [
+    {
+      "token": "324e906021ff57efc5559df1dc81a120",
+      "shortCode": "710312",
+      "createdAt": 1795787465666,
+      "expiresAt": 1795788365666,
+      "deviceNameHint": "Personal Device",
+      "consumed": false
+    },
+    {
+      "token": "107893c02b918c87d31b2a644fca499a",
+      "shortCode": "646039",
+      "createdAt": 1795787491947,
+      "expiresAt": 1795788391947,
+      "deviceNameHint": "Personal Device",
+      "consumed": true,
+      "pairedDeviceId": "dev-05d808f9",
+      "pairedDeviceName": "vca",
+      "pairedAt": 1795787552677
+    },
+    {
+      "token": "4fff9303f6ba69e8b67eb94d7981ac08",
+      "shortCode": "136364",
+      "createdAt": 1795787549680,
+      "expiresAt": 1795788449680,
+      "deviceNameHint": "Personal Device",
+      "consumed": true,
+      "pairedDeviceId": "dev-49e55b98",
+      "pairedDeviceName": "Galaxy S25 Ultra",
+      "pairedAt": 1795787567010
+    }
+  ]
+}

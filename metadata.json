@@ -1,0 +1,6 @@
+{
+  "name": "Connexis",
+  "description": "Universal Personal Network Operating System for connecting, managing, sharing, and controlling personal devices across your home router and remote access.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
